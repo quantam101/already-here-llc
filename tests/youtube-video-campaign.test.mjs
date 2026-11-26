@@ -6,6 +6,7 @@ import {
   buildConversionHref,
   buildLandingUrl,
   monthlyCeilingUsd,
+  readAdAttribution,
   renderLaunchSheetCsv,
   renderShootSheetMarkdown,
   youtubeVideoLanes
@@ -90,9 +91,16 @@ assert.equal(monthlyCeilingUsd({ ...base, proposedDailyBudgetUsd: 7.5 }), 225);
 const csv = renderLaunchSheetCsv(origin);
 const lines = csv.trim().split('\n');
 assert.equal(lines.length, youtubeVideoLanes.length + 1);
-assert.ok(lines[0].startsWith('campaign,goal,ad_format,bidding'));
+assert.ok(lines[0].startsWith('campaign,objective,goal,campaign_type,ad_format,bidding,target_cpv_usd_average'));
+assert.ok(lines[1].includes('YouTube reach, views, and engagements'));
 assert.ok(lines.slice(1).every((line) => line.endsWith(',false')), 'every lane exports unapproved');
 const shoot = renderShootSheetMarkdown();
 for (const lane of youtubeVideoLanes) assert.ok(shoot.includes(lane.script.title));
+
+// Applicant attribution keeps only plain bounded values.
+const fd = new Map(Object.entries({ utm_source: 'youtube', utm_campaign: 'yt_field_tech_recruiting', gclid: 'Cj0_x-1', utm_term: 'a b<c>', other: 'x' }));
+assert.deepEqual(readAdAttribution((k) => fd.get(k) ?? null), { utmSource: 'youtube', utmCampaign: 'yt_field_tech_recruiting', gclid: 'Cj0_x-1' });
+assert.equal(readAdAttribution(() => null), null);
+assert.equal(readAdAttribution(() => 'x'.repeat(121)), null);
 
 console.log('youtube-video-campaign: ok');

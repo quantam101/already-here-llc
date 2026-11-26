@@ -3,8 +3,10 @@
 Put a short Already Here video at the top of YouTube search for the phrases our
 buyers and techs type, and send the people who click to a landing page made for
 them. This is the Google Ads **in-feed video ad** (shown above YouTube search
-results), run in a Video campaign with the **Product and brand consideration**
-goal and **Target CPV** bidding, so we pay for views, not impressions.
+results), run in a Video campaign (objective **YouTube reach, views, and
+engagements**, goal **Video views**) with **Target CPV** bidding, so we pay for
+views, not impressions. Target CPV is an average: single views can cost more or
+less than the target.
 
 Nothing here spends money. Every lane ships with `launchApproved: false`, and ad
 spend is `any_cost` in `approvals/policy.yaml`.
@@ -30,8 +32,10 @@ script, proposed budget and max CPV) lives in `lib/youtube-video-campaign.ts`.
 - `buildLandingUrl` makes the ad's final URL with
   `utm_source=youtube&utm_medium=video_infeed&utm_campaign=<lane>&utm_content=<version>`.
 - `/video/<lane>` pages are `noindex`, and pass `utm_*` and `gclid` through to
-  the form page. The RFQ form now records campaign, video version and Google
-  Ads click ID in the request it sends.
+  the form page. The RFQ form records campaign, video version and Google Ads
+  click ID in the request it sends (dropped, never rejected, if they would push
+  the message past the 3,000-character dispatch limit). The technician
+  application stores the same values as `adAttribution` on the applicant record.
 - `npm run campaign:youtube` validates every lane and writes
   `exports/youtube-video-campaign/launch-sheet.csv` (one row per campaign, for
   entering in Google Ads) and `shoot-sheet.md` (shot list and lines per video).
@@ -43,8 +47,9 @@ script, proposed budget and max CPV) lives in `lib/youtube-video-campaign.ts`.
    horizontal or vertical).
 2. Upload to the Already Here YouTube channel as **unlisted** or public.
 3. Put the video ID in the lane's `youtubeVideoId` and run `npm run campaign:youtube`.
-4. In Google Ads: new campaign → goal **Product and brand consideration** →
-   Video → in-feed ads. Use the launch sheet for bidding, budget, locations,
+4. In Google Ads: new campaign → objective **YouTube reach, views, and
+   engagements** → goal **Video views** → campaign type **Video**. Keep the
+   in-feed format and turn off in-stream and Shorts. Use the launch sheet for bidding, budget, locations,
    headline, description and final URL. Add the search phrases as keywords and
    the excluded words as negatives. Confirm in the Ads screen that keyword
    targeting is offered for this campaign type before relying on it.
@@ -53,5 +58,6 @@ script, proposed budget and max CPV) lives in `lib/youtube-video-campaign.ts`.
 6. After a week, compare views, clicks and RFQ or applicant submissions per
    `utm_campaign` and keep the lanes that bring real requests.
 
-Source for the limits: Google Ads Help, "In-feed video ads"
-(support.google.com/google-ads/answer/6227733), read 2026-11-26.
+Sources, read 2026-11-26: Google Ads Help "In-feed video ads"
+(support.google.com/google-ads/answer/6227733) and "Video views" setup
+(support.google.com/google-ads/answer/13982458).

@@ -6,6 +6,7 @@ import { RFQTimelinePicker } from './RFQTimelinePicker';
 
 const acceptedFileTypes = ['application/pdf', 'image/jpeg', 'image/png'];
 const maxFileSize = 10 * 1024 * 1024;
+const rfqMessageLimit = 3000; // matches maxFieldLengths.message in app/api/dispatch/route.ts
 
 type SubmitState = { error: string | null; success: boolean };
 
@@ -70,12 +71,16 @@ export function RFQForm() {
     const utmContent = cleanParam('utm_content');
     const adClickId = cleanParam('gclid');
 
-    const message = [
+    const adTrackingLines = [
+      ...(utmCampaign ? [`RFQ campaign: ${utmCampaign}${utmContent ? ` (${utmContent})` : ''}`] : []),
+      ...(adClickId ? [`Google Ads click ID: ${adClickId}`] : [])
+    ];
+
+    const buildMessage = (tracking: string[]) => [
       'RFQ / Project-based bid request',
       ...(validCampaignLeadId ? [`Attributed Phoenix cabling guide lead: ${validCampaignLeadId}`] : []),
       ...(utmSource ? [`RFQ referral source: ${utmSource}`] : []),
-      ...(utmCampaign ? [`RFQ campaign: ${utmCampaign}${utmContent ? ` (${utmContent})` : ''}`] : []),
-      ...(adClickId ? [`Google Ads click ID: ${adClickId}`] : []),
+      ...tracking,
       '',
       `Project scope: ${String(sourceData.get('projectScope') || '').trim()}`,
       `Timeline / bid deadline: ${String(sourceData.get('timeline') || '').trim()}`,
@@ -87,6 +92,10 @@ export function RFQForm() {
       '',
       `Additional notes: ${String(sourceData.get('notes') || '').trim() || 'None'}`
     ].join('\n');
+    // Ad tracking must never push a customer's request past the dispatch
+    // message limit; drop the tracking lines rather than reject the RFQ.
+    const trackedMessage = buildMessage(adTrackingLines);
+    const message = trackedMessage.length <= rfqMessageLimit ? trackedMessage : buildMessage([]);
 
     const dispatchData = new FormData();
     dispatchData.set('fullName', String(sourceData.get('fullName') || '').trim());

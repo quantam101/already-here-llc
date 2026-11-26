@@ -2,8 +2,8 @@
  * YouTube search video campaign plan for Already Here LLC.
  *
  * Idea: put a short Already Here video at the top of YouTube search results
- * (Google Ads "in-feed video ads", goal "Product and brand consideration",
- * cost-per-view bidding) for the exact phrases MSPs, Phoenix businesses and
+ * (Google Ads in-feed video ads in a Video campaign: objective "YouTube reach,
+ * views, and engagements", goal "Video views", Target CPV bidding) for the exact phrases MSPs, Phoenix businesses and
  * field techs type, and send the viewers who click through to a landing page
  * that is built for that one audience.
  *
@@ -72,8 +72,11 @@ export interface VideoLane {
   conversionPath: string;
   /** Proposed spend, in USD. Nothing is spent until launchApproved is true. */
   proposedDailyBudgetUsd: number;
-  /** Highest cost-per-view to bid, in USD. */
-  maxCpvUsd: number;
+  /**
+   * Target cost-per-view, in USD. Google treats this as an average target:
+   * single views can cost more or less (support.google.com/google-ads/answer/13982458).
+   */
+  targetCpvUsd: number;
   /** Set to true only after the owner approves the spend for this lane. */
   launchApproved: boolean;
   /** YouTube video ID once the video is uploaded (public or unlisted). */
@@ -124,7 +127,7 @@ export const youtubeVideoLanes: VideoLane[] = [
     landingPath: '/video/msp-smart-hands',
     conversionPath: '/rfq',
     proposedDailyBudgetUsd: 10,
-    maxCpvUsd: 0.1,
+    targetCpvUsd: 0.1,
     launchApproved: false,
     youtubeVideoId: null
   },
@@ -159,7 +162,7 @@ export const youtubeVideoLanes: VideoLane[] = [
     landingPath: '/video/phoenix-business-it',
     conversionPath: '/rfq',
     proposedDailyBudgetUsd: 10,
-    maxCpvUsd: 0.08,
+    targetCpvUsd: 0.08,
     launchApproved: false,
     youtubeVideoId: null
   },
@@ -194,7 +197,7 @@ export const youtubeVideoLanes: VideoLane[] = [
     landingPath: '/video/field-tech-recruiting',
     conversionPath: '/technician-network',
     proposedDailyBudgetUsd: 5,
-    maxCpvUsd: 0.06,
+    targetCpvUsd: 0.06,
     launchApproved: false,
     youtubeVideoId: null
   }
@@ -262,7 +265,7 @@ export function auditVideoLane(lane: VideoLane): LaneAudit {
   }
 
   if (!(lane.proposedDailyBudgetUsd > 0)) errors.push('proposed daily budget must be above 0');
-  if (!(lane.maxCpvUsd > 0)) errors.push('max cost-per-view must be above 0');
+  if (!(lane.targetCpvUsd > 0)) errors.push('target cost-per-view must be above 0');
 
   if (lane.youtubeVideoId !== null && !YOUTUBE_ID.test(lane.youtubeVideoId)) {
     errors.push('youtubeVideoId is not an 11-character YouTube ID');
@@ -317,6 +320,35 @@ export function buildConversionHref(lane: VideoLane, incoming: Record<string, st
   return `${lane.conversionPath}?${params.toString()}`;
 }
 
+export interface AdAttribution {
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  utmTerm?: string;
+  gclid?: string;
+}
+
+const ATTRIBUTION_KEYS: ReadonlyArray<[typeof PASS_THROUGH_PARAMS[number], keyof AdAttribution]> = [
+  ['utm_source', 'utmSource'],
+  ['utm_medium', 'utmMedium'],
+  ['utm_campaign', 'utmCampaign'],
+  ['utm_content', 'utmContent'],
+  ['utm_term', 'utmTerm'],
+  ['gclid', 'gclid']
+];
+
+/** Read only bounded, plain ad-attribution values; anything else is dropped. */
+export function readAdAttribution(get: (key: string) => unknown): AdAttribution | null {
+  const out: AdAttribution = {};
+  for (const [param, field] of ATTRIBUTION_KEYS) {
+    const raw = get(param);
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    if (value && /^[A-Za-z0-9_.-]{1,120}$/.test(value)) out[field] = value;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function monthlyCeilingUsd(lane: VideoLane, days = 30): number {
   return Math.round(lane.proposedDailyBudgetUsd * days * 100) / 100;
 }
@@ -329,16 +361,18 @@ function csvCell(value: string | number | boolean | null): string {
 /** One row per lane, for entering the campaign by hand in Google Ads. */
 export function renderLaunchSheetCsv(origin: string, lanes: VideoLane[] = youtubeVideoLanes): string {
   const header = [
-    'campaign', 'goal', 'ad_format', 'bidding', 'max_cpv_usd', 'proposed_daily_budget_usd', 'monthly_ceiling_usd',
+    'campaign', 'objective', 'goal', 'campaign_type', 'ad_format', 'bidding', 'target_cpv_usd_average', 'proposed_daily_budget_usd', 'monthly_ceiling_usd',
     'locations', 'youtube_search_phrases', 'excluded_words', 'headline', 'description_1', 'description_2',
     'video_id', 'final_url', 'launch_approved'
   ];
   const rows = lanes.map((lane) => [
     lane.campaignName,
-    'Product and brand consideration',
-    'In-feed video ad',
+    'YouTube reach, views, and engagements',
+    'Video views',
+    'Video',
+    'In-feed video ad only (turn off in-stream and Shorts)',
     'Target CPV',
-    lane.maxCpvUsd,
+    lane.targetCpvUsd,
     lane.proposedDailyBudgetUsd,
     monthlyCeilingUsd(lane),
     lane.locations.join('; '),
