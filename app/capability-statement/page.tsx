@@ -93,6 +93,12 @@ export default function CapabilityStatementPage() {
         </div>
       </div>
 
+      <section id="cybersecurity-lead" className="card mb-8 scroll-mt-28 p-8 sm:p-10">
+        <h2 className="text-2xl font-semibold text-navy">Trevor S. Daway-Hixon — Cybersecurity Lead</h2>
+        <p className="mt-3 text-sm leading-7 text-slate-700">Trevor S. Daway-Hixon is Already Here LLC&apos;s Cybersecurity Lead and a U.S. Army and Air National Guard veteran. He runs Nessus vulnerability scanning, authorized security testing with Kali Linux, and Windows Server administration, and brings healthcare IT experience from Resilient Health (2023–2024), where he provisioned and supported secure workstations in a compliance-sensitive environment.</p>
+        <p className="mt-3 text-sm">Contact: <a href="tel:+16028822920">(602) 882-2920</a> / <a href="mailto:dispatch@alreadyherellc.com">dispatch@alreadyherellc.com</a></p>
+      </section>
+
       <section className="card mb-8 p-8 sm:p-10">
         <h2 className="grid-label mb-6">Service models</h2>
         <div className="grid gap-5 md:grid-cols-3">

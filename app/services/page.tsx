@@ -134,6 +134,20 @@ export default function ServicesPage() {
                   <li key={item} className="rounded-2xl border border-borderBrand bg-soft px-4 py-4 text-sm leading-6 text-slate-700">{item}</li>
                 ))}
               </ul>
+              {group.id === 'security' && (
+                <section id="vulnerability-assessments" className="mt-6 scroll-mt-28 border-t pt-6">
+                  <h4 className="text-xl font-semibold text-navy">Vulnerability Assessments</h4>
+                  <p className="mt-3 text-sm leading-7 text-slate-700">Already Here LLC now offers authorized vulnerability assessments for clinics, offices, and small businesses in the Phoenix metro. We scan your network and endpoints, prioritize what to fix first, and give you a written remediation roadmap — not just a list of findings.</p>
+                  <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-700">
+                    <li>Internal and external vulnerability scanning (Nessus)</li>
+                    <li>Authorized network and web application security testing (Kali Linux)</li>
+                    <li>Patch and remediation prioritization reporting</li>
+                    <li>Endpoint, workstation, and Windows Server hardening</li>
+                    <li>HIPAA-adjacent clinic workstation and access hygiene</li>
+                  </ul>
+                  <p className="mt-3 text-sm leading-7 text-slate-700">Start with the flat-rate <a className="underline" href="#flat-rate-packages">Network &amp; Vulnerability Health Check</a> below, or contact us at (602) 882-2920 / dispatch@alreadyherellc.com.</p>
+                </section>
+              )}
             </article>
           ))}
         </div>
@@ -149,6 +163,15 @@ export default function ServicesPage() {
               <p className="mt-3 text-sm leading-7 text-white/75">{model.body}</p>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section id="flat-rate-packages" className="mt-16 scroll-mt-28">
+        <h2 className="text-3xl font-semibold text-navy">Flat-Rate Packages</h2>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <p className="card p-6 text-sm leading-7 text-slate-700"><strong>Network & Vulnerability Health Check</strong> — Best first step for dental/medical clinics, law and CPA offices, and logistics firms. Internal and external Nessus vulnerability scan, Windows Server and endpoint hardening review, and a written remediation roadmap.</p>
+          <p className="card p-6 text-sm leading-7 text-slate-700"><strong>Clinic / Office IT Refresh & Hardening</strong> — For outpatient clinics, multi-tenant medical plazas, and SMBs. Workstation setup, structured cabling, and an endpoint security baseline.</p>
+          <p className="card p-6 text-sm leading-7 text-slate-700"><strong>MSP White-Label West Valley Dispatch</strong> — For regional and national MSPs. On-site smart-hands, server/network troubleshooting, and after-hours overflow technical support across Glendale/Phoenix.</p>
         </div>
       </section>
 
