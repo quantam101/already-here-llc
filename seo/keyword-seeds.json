@@ -1,0 +1,314 @@
+[
+  {
+    "slug": "structured-cabling-cost-phoenix",
+    "query": "structured cabling cost phoenix",
+    "headline": "What does structured cabling cost for a Phoenix office build-out?",
+    "summary": "What actually drives structured cabling cost in a Phoenix office build-out: drops, pathways, testing and permits. Plan the scope before you price it.",
+    "audience": "business owners, general contractors and IT project leads planning a Phoenix office build-out or remodel",
+    "pains": [
+      {
+        "title": "Quotes compared before the scope exists",
+        "body": "Cabling bids are only comparable when the drop count, cable category, pathway plan, and testing standard are written down first. Without that scope, the cheapest number usually becomes the most expensive change order."
+      },
+      {
+        "title": "Cat6 versus Cat6A chosen on price alone",
+        "body": "The right category depends on intended bandwidth, link length, PoE load, and how long the space will keep the installation. Picking by price per foot ignores the cost of pulling replacement cable through finished walls."
+      },
+      {
+        "title": "Pathways discovered after walls close",
+        "body": "Conduit, tray routes, rack locations, firestopping, and separation from electrical need to be coordinated before drywall. Late pathway work is the most common reason build-out cabling runs over budget."
+      },
+      {
+        "title": "Testing treated as optional paperwork",
+        "body": "Every link should be field certified with reports tied to cable IDs. Uncertified cable cannot be warrantied and cannot be debugged quickly when a move, add, or change goes wrong years later."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Count and locate every drop",
+        "body": "Walk the floor plan and mark workstations, access points, cameras, printers, and displays. The drop count and locations are the single biggest cost driver."
+      },
+      {
+        "title": "Decide category, pathway, and rack placement",
+        "body": "Choose the cable category for the intended lifecycle, confirm routes for conduit or tray, and place the rack or cabinet where power, cooling, and clearance actually work."
+      },
+      {
+        "title": "Write testing and closeout requirements into the scope",
+        "body": "Require certification reports, labeled cable IDs, as-builts, and exception lists. This turns the installation into an asset you can troubleshoot instead of a mystery behind drywall."
+      },
+      {
+        "title": "Verify licensing and permit responsibility",
+        "body": "Confirm who pulls permits, which Arizona license classification applies to the scope, and who schedules municipal inspection where required."
+      }
+    ],
+    "service": {
+      "name": "Commercial network cabling and project assessment",
+      "href": "/services",
+      "cta": "Request an IT project assessment",
+      "ctaHref": "/rfq"
+    },
+    "plannerStatus": "planner-verified",
+    "plannerVerifiedBy": "operator-keyword-review",
+    "plannerVerifiedOn": "2026-11-30"
+  },
+  {
+    "slug": "smart-hands-phoenix",
+    "query": "smart hands phoenix",
+    "headline": "Smart hands in Phoenix: closing the tickets remote teams cannot finish",
+    "summary": "How MSPs and IT teams use Phoenix smart hands support: scoped onsite tasks, evidence-based closeout, and dispatch without flying staff in.",
+    "audience": "MSP service managers and IT teams with equipment in Phoenix but no local staff",
+    "pains": [
+      {
+        "title": "Tickets that stall at the physical layer",
+        "body": "Remote tooling stops at the point where someone has to rack, cable, swap, power-cycle, or inspect hardware. Those tickets age in the queue and erode client confidence."
+      },
+      {
+        "title": "Flights that cost more than the fix",
+        "body": "Sending a staff engineer to Phoenix for a two-hour task turns a minor incident into a four-figure expense plus a day of lost time."
+      },
+      {
+        "title": "No proof the onsite work happened",
+        "body": "A closed ticket is not evidence. Without photos, test results, and a written closeout, you cannot confirm the remediation or bill your client for it confidently."
+      },
+      {
+        "title": "Scope creep onsite",
+        "body": "Unscoped smart hands visits drift. A written task list with time bounds keeps the work focused and the invoice predictable."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Write the task list before dispatch",
+        "body": "Define the exact actions, the expected end state, and any access or safety requirements. The technician executes your scope, not a vague favor."
+      },
+      {
+        "title": "Schedule the window and access",
+        "body": "Confirm site contact, access method, and any escort or badging requirements so the technician spends the visit working rather than waiting."
+      },
+      {
+        "title": "Execute with live escalation",
+        "body": "The technician works the list and escalates findings back to your team in real time when reality differs from the ticket."
+      },
+      {
+        "title": "Close out with evidence",
+        "body": "Photos, test outputs, and a written closeout report document what was done, so your ticket closes with proof you can forward to your client."
+      }
+    ],
+    "service": {
+      "name": "Onsite IT field execution and smart hands dispatch",
+      "href": "/services",
+      "cta": "Dispatch onsite support",
+      "ctaHref": "/dispatch"
+    },
+    "plannerStatus": "planner-verified",
+    "plannerVerifiedBy": "operator-keyword-review",
+    "plannerVerifiedOn": "2026-11-30"
+  },
+  {
+    "slug": "office-move-it-setup-phoenix",
+    "query": "office move it setup phoenix",
+    "headline": "Moving offices in Phoenix? Sequence the IT work before the furniture",
+    "summary": "The IT sequence for a Phoenix office move: circuit lead times, cabling before furniture, network cutover, and validation on day one.",
+    "audience": "operations managers and business owners relocating a Phoenix office",
+    "pains": [
+      {
+        "title": "Internet circuits with month-long lead times",
+        "body": "Carrier installation in the Phoenix metro frequently takes 30 to 90 days. A move planned around furniture but not around the circuit arrives at an office with no connectivity."
+      },
+      {
+        "title": "Cabling after the desks are in",
+        "body": "Running cable through a furnished office costs more in labor and protection than running it through an empty one. The cheapest day to cable is before move-in."
+      },
+      {
+        "title": "Cutover weekend surprises",
+        "body": "Firewalls, VPNs, printers, phones, and Wi-Fi all fail differently when they move. Without a cutover runbook, the first Monday in the new space becomes an outage."
+      },
+      {
+        "title": "Nobody owns validation",
+        "body": "The office is not moved until every workstation, printer, access point, and phone is tested. Validation needs a named owner and a checklist, not optimism."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Order connectivity first",
+        "body": "Start carrier orders the day the lease is signed and confirm installation dates in writing. Add a failover path if the business cannot tolerate a delayed install."
+      },
+      {
+        "title": "Cable and rack before furniture",
+        "body": "Complete structured cabling, rack build-out, and Wi-Fi access point placement while the space is empty, then certify every link."
+      },
+      {
+        "title": "Stage and document the cutover",
+        "body": "Write the move runbook: what moves when, what gets reconfigured, rollback steps, and who is onsite. Test critical services before staff arrive."
+      },
+      {
+        "title": "Validate every seat on day one",
+        "body": "Walk the office with a checklist: network, printing, phones, Wi-Fi coverage, and conference rooms. Fix issues before they become the first week of tickets."
+      }
+    ],
+    "service": {
+      "name": "Office build-out and relocation IT support",
+      "href": "/services",
+      "cta": "Request an IT project assessment",
+      "ctaHref": "/rfq"
+    },
+    "plannerStatus": "planner-verified",
+    "plannerVerifiedBy": "operator-keyword-review",
+    "plannerVerifiedOn": "2026-11-30"
+  },
+  {
+    "slug": "emergency-network-troubleshooting-phoenix",
+    "query": "emergency network troubleshooting phoenix",
+    "headline": "Network down in Phoenix? What an emergency onsite response actually looks like",
+    "summary": "How emergency network troubleshooting works onsite in Phoenix: isolate the failure, restore service, and document the cause with evidence.",
+    "audience": "business owners and IT teams facing a network outage at a Phoenix site",
+    "pains": [
+      {
+        "title": "Remote diagnosis hits a wall",
+        "body": "When the site is unreachable, remote tools cannot tell a dead switch from a cut cable. Somebody has to physically look, test, and touch the equipment."
+      },
+      {
+        "title": "Every department waits on the same closet",
+        "body": "A single failed switch or severed uplink takes down phones, Wi-Fi, point of sale, and printers at once. The cost is measured in hours of the whole site's payroll."
+      },
+      {
+        "title": "Carrier finger-pointing",
+        "body": "The carrier blames your equipment and your vendor blames the carrier. Isolation testing at the demarcation point settles it with measurements instead of phone calls."
+      },
+      {
+        "title": "Fixes without a record",
+        "body": "An undocumented emergency fix becomes next month's mystery. The failure point, the remediation, and the test results need to be written down the same day."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Isolate the failure domain",
+        "body": "Test from the demarc inward: carrier handoff, firewall, switch, then endpoints. The first broken link in the chain is where the work goes."
+      },
+      {
+        "title": "Restore service with what is available",
+        "body": "Swap to spare hardware, reroute around dead pathways, or stand up temporary connectivity. Restoration comes first; perfection comes after."
+      },
+      {
+        "title": "Repair the root cause",
+        "body": "Replace the failed component, re-terminate the damaged cable, or correct the configuration that caused the outage rather than leaving the workaround permanent."
+      },
+      {
+        "title": "Document the incident",
+        "body": "Record the timeline, root cause, remediation, and test evidence. That report is what prevents the repeat outage and supports any warranty or insurance claim."
+      }
+    ],
+    "service": {
+      "name": "Emergency onsite dispatch and network remediation",
+      "href": "/services",
+      "cta": "Request emergency dispatch",
+      "ctaHref": "/emergency-dispatch"
+    },
+    "plannerStatus": "planner-verified",
+    "plannerVerifiedBy": "operator-keyword-review",
+    "plannerVerifiedOn": "2026-11-30"
+  },
+  {
+    "slug": "multi-site-it-rollout-support-arizona",
+    "query": "multi site it rollout support arizona",
+    "headline": "Multi-site IT rollouts in Arizona without flying your team to every location",
+    "summary": "How multi-site IT rollouts execute across Arizona: site surveys, staged equipment, repeatable installation playbooks, and closeout evidence per site.",
+    "audience": "IT directors and vendors deploying hardware across multiple Arizona locations",
+    "pains": [
+      {
+        "title": "Every site is slightly different",
+        "body": "Retail locations, clinics, and offices differ in layout, power, and existing cabling. A rollout that assumes uniformity fails expensively at site three of twenty."
+      },
+      {
+        "title": "Travel cost eats the project margin",
+        "body": "Flying or driving central staff to every location multiplies labor cost and calendar time. The rollout budget was built for equipment, not airfare."
+      },
+      {
+        "title": "Inconsistent installation quality",
+        "body": "Without a written playbook, every installer improvises. Inconsistent mounting, cabling, and configuration creates a maintenance debt across the estate."
+      },
+      {
+        "title": "No per-site closeout evidence",
+        "body": "A rollout is not done when the technician leaves. Each site needs photos, test results, and sign-off documentation before it counts as complete."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Survey before you ship",
+        "body": "Capture photos, measurements, power, and network conditions at each site so equipment and the installation plan match reality instead of the spreadsheet."
+      },
+      {
+        "title": "Write the installation playbook",
+        "body": "One documented procedure per site type: mounting, cabling, configuration, and acceptance tests. Repeatability is what makes the twentieth site as clean as the first."
+      },
+      {
+        "title": "Execute with local field teams",
+        "body": "Dispatch technicians already in the region against the playbook, scheduled in waves that match shipping and site readiness."
+      },
+      {
+        "title": "Close out site by site",
+        "body": "Collect evidence and sign-off per location as it completes, so the project dashboard reflects reality and punch-list items surface early."
+      }
+    ],
+    "service": {
+      "name": "Multi-site rollout and field execution support",
+      "href": "/rollout-support",
+      "cta": "Discuss your rollout",
+      "ctaHref": "/rfq"
+    },
+    "plannerStatus": "planner-verified",
+    "plannerVerifiedBy": "operator-keyword-review",
+    "plannerVerifiedOn": "2026-11-30"
+  },
+  {
+    "slug": "voip-phone-system-small-business-phoenix",
+    "query": "voip phone system small business phoenix",
+    "headline": "Choosing a VoIP phone system for a small Phoenix business",
+    "summary": "What matters when a small Phoenix business moves to VoIP: call quality on your network, number porting, failover, and physical installation.",
+    "audience": "small business owners in Phoenix replacing or installing a phone system",
+    "pains": [
+      {
+        "title": "Call quality problems blamed on the provider",
+        "body": "Most VoIP quality issues live on the local network: no QoS, congested Wi-Fi, or an undersized internet circuit. The provider change alone rarely fixes bad audio."
+      },
+      {
+        "title": "Number porting delays",
+        "body": "Porting existing numbers takes days to weeks and fails when account details do not match carrier records exactly. Starting late means overlap bills or lost calls."
+      },
+      {
+        "title": "No failover when the internet drops",
+        "body": "A VoIP system with no failover plan is a phone outage waiting for a carrier incident. Backup connectivity and call-forward rules need to exist before they are needed."
+      },
+      {
+        "title": "Physical layer ignored",
+        "body": "Desk phones need cabling or clean wireless, PoE budgeting, and sometimes paging or door-phone integration. The handset purchase is the easy part."
+      }
+    ],
+    "steps": [
+      {
+        "title": "Assess the network first",
+        "body": "Measure bandwidth, latency, and LAN quality before picking a provider. Fix QoS and cabling issues so the phone system lands on a healthy network."
+      },
+      {
+        "title": "Start number porting early",
+        "body": "Gather carrier account numbers, PINs, and a recent bill before signing anything. Accurate records are what make porting boring instead of painful."
+      },
+      {
+        "title": "Design failover into the install",
+        "body": "Decide what happens when connectivity drops: cellular failover, forward-to-mobile rules, or a backup circuit. Write it down and test it."
+      },
+      {
+        "title": "Install and validate the endpoints",
+        "body": "Cable or place phones, test every extension, verify emergency calling address records, and train the team on the features they will actually use."
+      }
+    ],
+    "service": {
+      "name": "VoIP deployment and network preparation",
+      "href": "/services",
+      "cta": "Request an IT project assessment",
+      "ctaHref": "/rfq"
+    },
+    "plannerStatus": "candidate",
+    "plannerVerifiedBy": null,
+    "plannerVerifiedOn": null
+  }
+]

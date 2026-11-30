@@ -12,6 +12,7 @@ const checks = [
   { id: 'build', command: 'npm', args: ['run', 'build', '--if-present'] },
   { id: 'test', command: 'npm', args: ['run', 'test', '--if-present'] },
   { id: 'seo-route-audit', command: 'node', args: ['scripts/seo-route-audit.mjs'] },
+  { id: 'solve-pages', command: 'node', args: ['scripts/generate-solve-pages.mjs', '--verify'] },
   { id: 'content-guard', command: 'npm', args: ['run', 'qa:content', '--if-present'] }
 ];
 
