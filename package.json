@@ -67,7 +67,8 @@
     "test:phoenix-rfq-conversion": "node --experimental-strip-types tests/phoenix-rfq-conversion.test.mjs",
     "test:portable-campaign": "node --experimental-strip-types tests/portable-campaign.test.mjs",
     "test:owned-outbox": "node --experimental-sqlite tests/owned-zero-spend-outbox.test.mjs",
-    "test:owned-loopback-delivery": "node --experimental-sqlite tests/owned-loopback-delivery.test.mjs"
+    "test:owned-loopback-delivery": "node --experimental-sqlite tests/owned-loopback-delivery.test.mjs",
+    "seo:solve": "node scripts/generate-solve-pages.mjs"
   },
   "dependencies": {
     "@upstash/redis": "^1.39.0",

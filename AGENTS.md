@@ -9,3 +9,7 @@ Verify the normal user path with two authorized sessions, an idle interval and a
 ## Replacing code
 
 Trace the active entry point, callers, deployment configuration and supported data formats before rewriting a feature. Modify the existing implementation where practical. When replacing it, migrate callers and remove superseded code after checking dynamic references, compatibility requirements and rollback dependencies. Exercise the affected workflow and run the project's build and regression checks. Report measured results and outstanding gaps.
+
+## Programmatic SEO
+
+New search-facing pages must go through the keyword pipeline in `seo/keyword-seeds.json` — validate the query in Google Keyword Planner (free, no ads needed) before building the page, then generate with `npm run seo:solve`. Hand-writing a landing page for an unvalidated query is out of bounds. See `docs/programmatic-seo.md`.

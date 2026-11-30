@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { siteConfig } from '@/lib/site';
+import keywordSeeds from '@/seo/keyword-seeds.json';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = siteConfig.url.endsWith('/') ? siteConfig.url.slice(0, -1) : siteConfig.url;
@@ -61,5 +62,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${base}/legal/gdpr`,                          changeFrequency: 'yearly',  priority: 0.3 },
   ];
 
-  return staticRoutes;
+  const solveRoutes: MetadataRoute.Sitemap = keywordSeeds
+    .filter((seed) => seed.plannerStatus === 'planner-verified')
+    .map((seed) => ({
+      url: `${base}/solve/${seed.slug}`,
+      changeFrequency: 'monthly' as const,
+      priority: 0.8,
+    }));
+
+  return [...staticRoutes, ...solveRoutes];
 }
