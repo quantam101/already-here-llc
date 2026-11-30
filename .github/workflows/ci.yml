@@ -51,6 +51,9 @@ jobs:
       - name: ProfitEngine content quality tests
         run: node --test profitengine/tests/quality-gate.test.js
 
+      - name: Change discipline guard (no polling, no versioned copies)
+        run: node scripts/change-discipline-guard.mjs && node --test scripts/change-discipline-guard.test.mjs
+
       - name: Quality gate
         shell: bash
         run: |
