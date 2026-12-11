@@ -171,8 +171,10 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
     const formData = new FormData();
     for (const [key, value] of Object.entries(record.fields)) formData.set(key, value);
 
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 30_000);
     try {
-      const response = await fetch(record.endpoint, { method: 'POST', body: formData });
+      const response = await fetch(record.endpoint, { method: 'POST', body: formData, signal: controller.signal });
       if (!response.ok) throw new Error(`Replay failed with status ${response.status}`);
       replayed += 1;
     } catch (error) {
@@ -187,6 +189,8 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
         lastError: error instanceof Error ? error.message : 'Replay failed',
         nextAttemptAt: exhausted ? null : new Date(now + nextAttemptDelayMs(attempts)).toISOString()
       });
+    } finally {
+      clearTimeout(deadline);
     }
   }
 

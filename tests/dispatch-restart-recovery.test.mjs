@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+if (!process.env.RECOVERY_DIR) {
+  const dir = mkdtempSync(join(tmpdir(), 'dispatch-recovery-'));
+  try {
+    for (const stage of ['queue', 'interrupt', 'offline', 'reconnect']) {
+      const result = spawnSync(process.execPath, [...process.execArgv, import.meta.filename], {
+        env: { ...process.env, RECOVERY_DIR: dir, RECOVERY_STAGE: stage, NODE_ENV: 'test', CANONICAL_STORE_TYPE: 'sqlite', CANONICAL_SQLITE_PATH: join(dir, 'records.db') }, encoding: 'utf8'
+      });
+      if (stage === 'interrupt') assert.equal(result.signal, 'SIGKILL', result.stderr);
+      else assert.equal(result.status, 0, result.stderr);
+    }
+    console.log('Recovery passed: 20 completed, 0 pending, 20 unique dispatches after SIGKILL and offline restart');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+} else {
+  const file = join(process.env.RECOVERY_DIR, 'queue.json');
+  globalThis.window = { localStorage: {
+    getItem: () => { try { return readFileSync(file, 'utf8'); } catch { return null; } },
+    setItem: (_key, value) => writeFileSync(file, value)
+  } };
+  const queue = await import('../lib/dispatch-offline-queue.ts');
+  const stage = process.env.RECOVERY_STAGE;
+  if (stage === 'queue') {
+    for (let i = 0; i < 20; i++) {
+      const fields = { fullName: 'Recovery Test', company: 'Test', email: 'recovery@example.com', phone: '602-555-0100', siteCity: 'Phoenix', siteZip: '85007', serviceType: 'Smart Hands', requestedDate: '2026-12-12', requestedTime: '09:00', requestedWindow: 'Morning', ticketNumber: `REC-${i}`, message: 'Isolated recovery verification.' };
+      const form = new FormData();
+      for (const [key, value] of Object.entries(fields)) form.set(key, value);
+      queue.queueDispatchSubmission(form);
+    }
+  } else if (stage === 'offline') {
+    assert.equal(queue.getDispatchQueueDepth(), 20);
+  } else {
+    const { POST } = await import('../app/api/dispatch/route.ts');
+    let calls = 0;
+    globalThis.fetch = async (_url, options) => {
+      const response = await POST(new Request('http://localhost/api/dispatch', { ...options, headers: { 'x-ah-local-proof': 'true', 'x-real-ip': `192.0.2.${++calls}` } }));
+      assert.equal(response.status, 200, await response.clone().text());
+      if (stage === 'interrupt' && calls === 7) process.kill(process.pid, 'SIGKILL');
+      return response;
+    };
+    await queue.replayDispatchQueue();
+    assert.equal(queue.getDispatchQueueDepth(), 0);
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(process.env.CANONICAL_SQLITE_PATH);
+    const rows = db.prepare('SELECT * FROM canonical_records').all();
+    const completed = rows.filter(r => r.table_name === 'dispatch_submission').map(r => JSON.parse(r.payload));
+    assert.equal(completed.length, 20);
+    assert.ok(completed.every(r => r.status === 'done'));
+    assert.equal(new Set(completed.map(r => r.dispatch_id)).size, 20);
+    assert.equal(rows.filter(r => r.table_name === 'dispatches').length, 20);
+    db.close();
+  }
+  if (stage === 'queue') assert.equal(queue.getDispatchQueueDepth(), 20);
+}
