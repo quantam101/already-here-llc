@@ -18,7 +18,7 @@ if (!process.env.RECOVERY_DIR) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 } else {
   const file = join(process.env.RECOVERY_DIR, 'queue.json');
-  globalThis.window = { localStorage: {
+  globalThis.window = { navigator: { locks: { request: async (_name, callback) => callback() } }, localStorage: {
     getItem: () => { try { return readFileSync(file, 'utf8'); } catch { return null; } },
     setItem: (_key, value) => writeFileSync(file, value)
   } };
@@ -29,10 +29,11 @@ if (!process.env.RECOVERY_DIR) {
       const fields = { fullName: 'Recovery Test', company: 'Test', email: 'recovery@example.com', phone: '602-555-0100', siteCity: 'Phoenix', siteZip: '85007', serviceType: 'Smart Hands', requestedDate: '2026-12-12', requestedTime: '09:00', requestedWindow: 'Morning', ticketNumber: `REC-${i}`, message: 'Isolated recovery verification.' };
       const form = new FormData();
       for (const [key, value] of Object.entries(fields)) form.set(key, value);
-      queue.queueDispatchSubmission(form);
+      assert.equal((await queue.queueDispatchSubmission(form)).status, 'saved');
     }
   } else if (stage === 'offline') {
-    assert.equal(queue.getDispatchQueueDepth(), 20);
+    // At the kill point: six receipts committed; seventh accepted by the server but not returned.
+    assert.equal(queue.getDispatchQueueDepth(), 14);
   } else {
     const { POST } = await import('../app/api/dispatch/route.ts');
     let calls = 0;
@@ -43,6 +44,7 @@ if (!process.env.RECOVERY_DIR) {
       return response;
     };
     await queue.replayDispatchQueue();
+    assert.equal(calls, 14, 'only the uncertain receipt and unsent requests retry');
     assert.equal(queue.getDispatchQueueDepth(), 0);
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(process.env.CANONICAL_SQLITE_PATH);

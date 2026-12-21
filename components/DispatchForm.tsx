@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
-import { getDispatchQueueDepth, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue } from '@/lib/dispatch-offline-queue';
+import { confirmsDispatchReceipt, getDispatchQueueDepth, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue } from '@/lib/dispatch-offline-queue';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 
 type SubmitState = {
@@ -27,7 +27,7 @@ export function DispatchForm() {
 
     async function replay() {
       if (!navigator.onLine) {
-        if (active) setState((current) => ({ ...current, queueDepth: getDispatchQueueDepth() }));
+        if (active) updateDepth();
         return;
       }
 
@@ -40,11 +40,18 @@ export function DispatchForm() {
       }));
     }
 
+    function updateDepth() {
+      const queueDepth = getDispatchQueueDepth();
+      setState((current) => ({ ...current, queueDepth, queued: queueDepth > 0 }));
+    }
+
     void replay();
     window.addEventListener('online', replay);
+    window.addEventListener('storage', updateDepth);
     return () => {
       active = false;
       window.removeEventListener('online', replay);
+      window.removeEventListener('storage', updateDepth);
     };
   }, []);
 
@@ -93,9 +100,11 @@ export function DispatchForm() {
     formData.set('idempotencyKey', newDispatchIdempotencyKey());
 
     try {
-      const response = await fetch('/api/dispatch', { method: 'POST', body: formData });
+      const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(payload?.message || 'Dispatch request could not be submitted.');
+      if (!confirmsDispatchReceipt(response, payload, String(formData.get('idempotencyKey')))) {
+        throw new Error(payload?.message || 'The server did not confirm this dispatch.');
+      }
       trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
@@ -105,12 +114,15 @@ export function DispatchForm() {
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
       router.push('/thank-you');
     } catch (error) {
-      const queued = queueDispatchSubmission(formData);
+      const result = await queueDispatchSubmission(formData);
+      const queued = result.status === 'saved' ? result.record : null;
       const queueDepth = getDispatchQueueDepth();
       setState({
         error: queued
           ? `Dispatch could not reach the server, so it was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
-          : error instanceof Error ? error.message : 'Dispatch request could not be submitted.',
+          : result.status === 'full'
+            ? 'The offline queue is full. This request was not saved. Existing requests were kept. Keep this form open and try again after reconnecting.'
+            : `${error instanceof Error ? error.message : 'Dispatch not confirmed.'} This request was not saved locally. Keep this form open and try again when connected.`,
         success: false,
         queued: Boolean(queued),
         queueDepth
