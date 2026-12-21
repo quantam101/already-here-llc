@@ -13,6 +13,9 @@ export type OfflineDispatchRecord = {
 };
 
 const queueKey = 'already_here_dispatch_offline_queue_v1';
+const maxStoredRecords = 50;
+const storageLock = 'already-here-dispatch-queue-storage';
+const replayLock = 'already-here-dispatch-queue-replay';
 const defaultMaxAttempts = 6;
 const baseBackoffMs = 30_000;
 const maxBackoffMs = 30 * 60_000;
@@ -46,34 +49,40 @@ function nextAttemptDelayMs(attempts: number): number {
   return Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.max(0, attempts - 1));
 }
 
-function canUseStorage(): boolean {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
-}
-
 function nowIso(): string {
   return new Date().toISOString();
 }
 
 function readQueue(): OfflineDispatchRecord[] {
-  if (!canUseStorage()) return [];
-
-  try {
-    const raw = window.localStorage.getItem(queueKey);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as OfflineDispatchRecord[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  const raw = window.localStorage.getItem(queueKey);
+  if (raw === null) return [];
+  const records: unknown = JSON.parse(raw);
+  if (!Array.isArray(records) || records.some((r) => !r || typeof r.id !== 'string' || !r.fields)) {
+    throw new Error('Offline dispatch storage could not be read safely.');
   }
+  return records as OfflineDispatchRecord[];
+}
+
+// For display only. Mutations never treat an unreadable queue as empty.
+function readQueueForDisplay(): OfflineDispatchRecord[] {
+  try { return readQueue(); } catch { return []; }
+}
+
+function withQueueLock<T>(name: string, task: () => T | Promise<T>): Promise<T> {
+  const locks = typeof window === 'undefined' ? undefined : window.navigator?.locks;
+  if (!locks) return Promise.reject(new Error('This browser cannot safely coordinate offline dispatches.'));
+  return locks.request(name, () => task());
 }
 
 function writeQueue(records: OfflineDispatchRecord[]): void {
-  if (!canUseStorage()) return;
-  window.localStorage.setItem(queueKey, JSON.stringify(records.slice(-50)));
+  window.localStorage.setItem(queueKey, JSON.stringify(records));
 }
 
-export function queueDispatchSubmission(formData: FormData): OfflineDispatchRecord | null {
-  if (!canUseStorage()) return null;
+export type QueueDispatchResult =
+  | { status: 'saved'; record: OfflineDispatchRecord }
+  | { status: 'full' | 'unavailable' };
+
+export async function queueDispatchSubmission(formData: FormData): Promise<QueueDispatchResult> {
 
   const fields: Record<string, string> = {};
   let fileNotice: string | null = null;
@@ -105,8 +114,18 @@ export function queueDispatchSubmission(formData: FormData): OfflineDispatchReco
     lastError: null
   };
 
-  writeQueue([...readQueue(), record]);
-  return record;
+  try {
+    return await withQueueLock<QueueDispatchResult>(storageLock, () => {
+      const existing = readQueue().filter((row) => row.status !== 'replayed');
+      const same = existing.find((row) => row.fields.idempotencyKey === fields.idempotencyKey);
+      if (same) return same.status === 'dead' ? { status: 'unavailable' } : { status: 'saved', record: same };
+      if (existing.length >= maxStoredRecords) return { status: 'full' };
+      writeQueue([...existing, record]);
+      return { status: 'saved', record };
+    });
+  } catch {
+    return { status: 'unavailable' };
+  }
 }
 
 export type ReplayDispatchQueueResult = { attempted: number; replayed: number; remaining: number; deferred: number; dead: number };
@@ -123,25 +142,20 @@ function summarizeQueue(records: OfflineDispatchRecord[], attempted: number, rep
   };
 }
 
-// Merge the processed snapshot back into whatever is in storage now. Records
-// enqueued while a replay was awaiting fetch are not part of the snapshot and
-// must survive; snapshot records take the processed outcome (or drop out when
-// replayed).
-function commitReplayOutcome(snapshotIds: Set<string>, processed: Map<string, OfflineDispatchRecord>): OfflineDispatchRecord[] {
-  const merged: OfflineDispatchRecord[] = [];
-  const seen = new Set<string>();
-  for (const current of readQueue()) {
-    if (seen.has(current.id)) continue;
-    seen.add(current.id);
-    if (!snapshotIds.has(current.id)) {
-      merged.push(current);
-      continue;
-    }
-    const outcome = processed.get(current.id);
-    if (outcome) merged.push(outcome);
-  }
-  writeQueue(merged);
-  return merged;
+export function confirmsDispatchReceipt(response: Response, body: unknown, key: string): boolean {
+  if (!response.ok || response.redirected || !body || typeof body !== 'object') return false;
+  const receipt = body as { ok?: unknown; dispatchId?: unknown };
+  return receipt.ok === true && receipt.dispatchId === `AH-${key}`;
+}
+
+// One short storage transaction per result. Enqueue can proceed while replay
+// waits on the network; it never competes with stale batch write-back.
+function commitRecord(id: string, outcome: OfflineDispatchRecord | null): Promise<void> {
+  return withQueueLock(storageLock, () => {
+    const current = readQueue();
+    if (!current.some((r) => r.id === id)) return;
+    writeQueue(current.flatMap((r) => r.id !== id ? [r] : outcome ? [outcome] : []));
+  });
 }
 
 async function runReplay(): Promise<ReplayDispatchQueueResult> {
@@ -150,19 +164,14 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
   let attempted = 0;
   let replayed = 0;
   let deferred = 0;
-  const snapshotIds = new Set(records.map((record) => record.id));
-  const processed = new Map<string, OfflineDispatchRecord>();
+
 
   for (const record of records) {
     if (record.status === 'replayed') continue;
-    if (record.status === 'dead') {
-      processed.set(record.id, record);
-      continue;
-    }
+    if (record.status === 'dead') continue;
 
     if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > now) {
       deferred += 1;
-      processed.set(record.id, record);
       continue;
     }
 
@@ -173,37 +182,41 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
 
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 30_000);
+    let outcome: OfflineDispatchRecord | null = null;
     try {
-      const response = await fetch(record.endpoint, { method: 'POST', body: formData, signal: controller.signal });
-      if (!response.ok) throw new Error(`Replay failed with status ${response.status}`);
-      replayed += 1;
+      const response = await fetch(record.endpoint, { method: 'POST', body: formData, signal: controller.signal, redirect: 'error' });
+      const body: unknown = await response.json().catch(() => null);
+      if (!confirmsDispatchReceipt(response, body, record.fields.idempotencyKey)) {
+        throw new Error(response.ok ? 'Dispatch receipt missing or mismatched' : `Replay failed with status ${response.status}`);
+      }
     } catch (error) {
       const attempts = record.attempts + 1;
       const maxAttempts = record.maxAttempts ?? defaultMaxAttempts;
       const exhausted = attempts >= maxAttempts;
-      processed.set(record.id, {
+      outcome = {
         ...record,
         attempts,
         status: exhausted ? 'dead' : 'failed',
         updatedAt: nowIso(),
         lastError: error instanceof Error ? error.message : 'Replay failed',
-        nextAttemptAt: exhausted ? null : new Date(now + nextAttemptDelayMs(attempts)).toISOString()
-      });
+        nextAttemptAt: exhausted ? null : new Date(Date.now() + nextAttemptDelayMs(attempts)).toISOString()
+      };
     } finally {
       clearTimeout(deadline);
     }
+    // Stop if the browser cannot checkpoint. The same key remains retryable.
+    await commitRecord(record.id, outcome);
+    if (!outcome) replayed += 1;
   }
 
-  const merged = commitReplayOutcome(snapshotIds, processed);
-  return summarizeQueue(merged, attempted, replayed, deferred);
+  return summarizeQueue(readQueue(), attempted, replayed, deferred);
 }
 
-// Only one replay runs per page at a time. Overlapping callers (mount effect,
-// `online` event, manual retry) share the in-flight pass so a batch is never
-// POSTed twice.
+// Same-page callers share a promise; separate tabs wait for the same origin-
+// scoped lock and read the queue only after acquiring it.
 export function replayDispatchQueue(): Promise<ReplayDispatchQueueResult> {
   if (inFlightReplay) return inFlightReplay;
-  const pending = runReplay().finally(() => {
+  const pending = withQueueLock(replayLock, runReplay).finally(() => {
     if (inFlightReplay === pending) inFlightReplay = null;
   });
   inFlightReplay = pending;
@@ -211,11 +224,11 @@ export function replayDispatchQueue(): Promise<ReplayDispatchQueueResult> {
 }
 
 export function getDispatchQueueDepth(): number {
-  return readQueue().filter((record) => record.status === 'queued' || record.status === 'failed').length;
+  return readQueueForDisplay().filter((record) => record.status === 'queued' || record.status === 'failed').length;
 }
 
 export function getDispatchQueueStats(): { queued: number; dead: number; nextRetryAt: string | null } {
-  const records = readQueue().filter((record) => record.status === 'queued' || record.status === 'failed' || record.status === 'dead');
+  const records = readQueueForDisplay().filter((record) => record.status === 'queued' || record.status === 'failed' || record.status === 'dead');
   const pending = records.filter((record) => record.status !== 'dead');
   const nextRetryAt = pending
     .map((record) => record.nextAttemptAt)

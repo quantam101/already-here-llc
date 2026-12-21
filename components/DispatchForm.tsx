@@ -1,9 +1,9 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
-import { getDispatchQueueDepth, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue } from '@/lib/dispatch-offline-queue';
+import { confirmsDispatchReceipt, getDispatchQueueDepth, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue } from '@/lib/dispatch-offline-queue';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 
 type SubmitState = {
@@ -18,6 +18,7 @@ const maxFileSize = 10 * 1024 * 1024;
 
 export function DispatchForm() {
   const router = useRouter();
+  const intentKey = useRef<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [state, setState] = useState<SubmitState>({ error: null, success: false, queued: false, queueDepth: 0 });
   const acceptedList = useMemo(() => '.pdf,.jpg,.jpeg,.png', []);
@@ -27,7 +28,7 @@ export function DispatchForm() {
 
     async function replay() {
       if (!navigator.onLine) {
-        if (active) setState((current) => ({ ...current, queueDepth: getDispatchQueueDepth() }));
+        if (active) updateDepth();
         return;
       }
 
@@ -40,11 +41,18 @@ export function DispatchForm() {
       }));
     }
 
+    function updateDepth() {
+      const queueDepth = getDispatchQueueDepth();
+      setState((current) => ({ ...current, queueDepth, queued: queueDepth > 0 }));
+    }
+
     void replay();
     window.addEventListener('online', replay);
+    window.addEventListener('storage', updateDepth);
     return () => {
       active = false;
       window.removeEventListener('online', replay);
+      window.removeEventListener('storage', updateDepth);
     };
   }, []);
 
@@ -88,29 +96,36 @@ export function DispatchForm() {
     }
 
     setIsSubmitting(true);
-    // One key per submission intent: retries/replays of THIS submit resend it
-    // verbatim so the server treats them as one dispatch, not duplicates.
-    formData.set('idempotencyKey', newDispatchIdempotencyKey());
+    // Re-clicking Send without editing is a retry of the same intent.
+    // Keep the server and the local queue on the same key.
+    const key = intentKey.current ??= newDispatchIdempotencyKey();
+    formData.set('idempotencyKey', key);
 
     try {
-      const response = await fetch('/api/dispatch', { method: 'POST', body: formData });
+      const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!response.ok) throw new Error(payload?.message || 'Dispatch request could not be submitted.');
+      if (!confirmsDispatchReceipt(response, payload, key)) {
+        throw new Error(payload?.message || 'The server did not confirm this dispatch.');
+      }
       trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
         service_type: String(formData.get('serviceType') ?? 'unspecified')
       });
       form.reset();
+      intentKey.current = null;
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
       router.push('/thank-you');
     } catch (error) {
-      const queued = queueDispatchSubmission(formData);
+      const result = await queueDispatchSubmission(formData);
+      const queued = result.status === 'saved' ? result.record : null;
       const queueDepth = getDispatchQueueDepth();
       setState({
         error: queued
           ? `Dispatch could not reach the server, so it was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
-          : error instanceof Error ? error.message : 'Dispatch request could not be submitted.',
+          : result.status === 'full'
+            ? 'The offline queue is full. This request was not saved. Existing requests were kept. Keep this form open and try again after reconnecting.'
+            : `${error instanceof Error ? error.message : 'Dispatch not confirmed.'} This request was not saved locally. Keep this form open and try again when connected.`,
         success: false,
         queued: Boolean(queued),
         queueDepth
@@ -121,7 +136,7 @@ export function DispatchForm() {
   }
 
   return (
-    <form className="card p-6 sm:p-8" onSubmit={handleSubmit} encType="multipart/form-data" noValidate>
+    <form className="card p-6 sm:p-8" onSubmit={handleSubmit} onChange={() => { intentKey.current = null; }} encType="multipart/form-data" noValidate>
       <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
       <div className="grid gap-6 md:grid-cols-2">
         <label className="grid gap-2 text-sm font-medium text-navy">
