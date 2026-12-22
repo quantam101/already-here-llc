@@ -70,6 +70,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Work order or technician not found.' }, { status: 404 });
   }
 
+  if (workOrder.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Promoted work orders require the approved private assignment workflow.' }, { status: 403 });
+
   const writes = buildAssignmentRecords(input);
   const writeResult = await getCanonicalStore().executeWrites(writes);
   if (!writeResult.ok) {

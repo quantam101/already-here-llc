@@ -29,18 +29,21 @@ const servicePaths = [
   }
 ] as const;
 
-export default function DispatchPage() {
+export default async function DispatchPage({ searchParams }: { searchParams: Promise<{ intent?: string | string[] }> }) {
+  const urgent = (await searchParams).intent === "same-day";
   return (
-    <div className="container-shell py-16 lg:py-24">
-      <div className="grid gap-12 lg:grid-cols-[0.85fr_1.15fr]">
-        <div>
+    <div className="container-shell py-10 lg:py-14">
+      <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
+        <div className="lg:col-span-2">
           <span className="eyebrow">IT support & service intake</span>
-          <h1 className="section-title mt-5">Tell us what your IT environment needs.</h1>
+          <h1 className="section-title mt-5">Request a quote or IT support.</h1>
           <p className="section-copy">
-            Use this intake for managed IT discussions, recurring support, remote administration, projects, or onsite field service. Include the organization, number of users or sites, current environment, issue or objective, timing, and any files that matter. The request will be routed to the appropriate service path instead of assuming every need is a dispatch ticket.
+            Tell us what you need. We will review your request, confirm availability and pricing, and route it for managed IT, remote support, project work or onsite dispatch.
           </p>
 
-          <section className="mt-8 card p-6" aria-labelledby="service-path-heading">
+        </div>
+        <div className="order-last lg:order-none">
+          <section className="card p-6" aria-labelledby="service-path-heading">
             <h2 id="service-path-heading" className="grid-label mb-4">Service paths</h2>
             <div className="grid gap-3">
               {servicePaths.map((path) => (
@@ -79,7 +82,7 @@ export default function DispatchPage() {
               For urgent or same-day onsite requirements, use the rapid-dispatch path or call directly so timing and coverage can be assessed immediately.
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <Link href="/emergency-dispatch" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-5 py-3 text-sm font-semibold text-white">Same-Day Onsite Support</Link>
+              <Link href="/dispatch?intent=same-day#request-form" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-5 py-3 text-sm font-semibold text-white">Same-Day Onsite Support</Link>
               <a href={siteConfig.phoneHref} className="link-ring inline-flex items-center justify-center rounded-full border border-borderBrand bg-white px-5 py-3 text-sm font-semibold text-navy">{siteConfig.phoneDisplay}</a>
             </div>
           </section>
@@ -102,14 +105,14 @@ export default function DispatchPage() {
           </section>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <p className="mb-3 rounded-2xl border border-action/30 bg-white px-5 py-4 text-sm font-semibold leading-6 text-navy">
-            We reply within one business hour, 7am–6pm Arizona time, Monday–Friday. Need someone onsite today? Use <Link href="/emergency-dispatch" className="text-action underline">Same-Day Onsite Support</Link> or call {siteConfig.phoneDisplay}.
+            Our reply target is one business hour, 7am–6pm Arizona time, Monday–Friday. Need someone onsite today? Use <Link href="/dispatch?intent=same-day#request-form" className="text-action underline">Same-Day Onsite Support</Link> or call {siteConfig.phoneDisplay}.
           </p>
           <p className="mb-6 rounded-2xl border border-borderBrand bg-soft px-5 py-4 text-sm leading-6 text-slate-600">
-            Not sure which path fits? Describe the problem, the site or users affected, and your timing — we route it to the right service for you.
+            Start with the required contact and request details. Add scheduling, access or files if they are available.
           </p>
-          <DispatchForm />
+          <DispatchForm urgent={urgent} />
         </div>
       </div>
     </div>

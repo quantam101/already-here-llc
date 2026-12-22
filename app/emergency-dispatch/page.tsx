@@ -44,7 +44,7 @@ export default function EmergencyDispatchPage() {
             Already Here LLC provides onsite technical field execution when remote teams need reliable ground truth, hands-on remediation, and closeout documentation.
           </p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Link href="/dispatch" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-navy">
+            <Link href="/dispatch?intent=same-day#request-form" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-navy">
               Start Dispatch Intake
             </Link>
             <Link href="/rfq" className="link-ring inline-flex items-center justify-center rounded-full border border-borderBrand px-6 py-3.5 text-sm font-semibold text-slate-700 transition hover:border-action hover:text-action">

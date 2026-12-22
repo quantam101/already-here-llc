@@ -107,6 +107,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Job not found.' }, { status: 404 });
   }
 
+  if (job.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Promoted work order is not an AutoWorks job.' }, { status: 403 });
+
   const writes = buildAutoworksCloseoutRecords(input);
   const writeResult = await getCanonicalStore().executeWrites(writes);
   if (!writeResult.ok) {

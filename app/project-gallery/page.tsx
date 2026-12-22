@@ -25,10 +25,10 @@ export default function ProjectGalleryPage() {
         <div className="container-shell py-16 lg:py-24">
           <span className="eyebrow">Project gallery</span>
           <h1 className="mt-5 max-w-4xl text-4xl font-semibold tracking-tight text-navy sm:text-5xl">
-            Redacted field-work examples for infrastructure buyers and dispatch teams.
+            Explore our field-service and infrastructure capabilities.
           </h1>
           <p className="mt-6 max-w-3xl text-lg leading-8 text-slate-600">
-            Approved project photos can rotate automatically from the OCI-hosted gallery agent. If no approved images are available, the page falls back to representative redacted work examples.
+            Representative imagery illustrates the types of onsite work we support. See our capability statement for documented execution history; these images do not establish a specific client engagement.
           </p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link href="/rfq" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-6 py-3 text-sm font-semibold text-white transition hover:bg-navy">

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 interface Props {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }> | { [key: string]: string | string[] | undefined };
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
 function getParam(params: { [key: string]: string | string[] | undefined }, key: string): string | undefined {
