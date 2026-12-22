@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 
 // Stub browser storage before importing the queue module.
 const store = new Map();
+const locks = { request: async (_name, callback) => callback() };
 globalThis.window = {
+  navigator: { locks },
   localStorage: {
     getItem: (key) => (store.has(key) ? store.get(key) : null),
     setItem: (key, value) => store.set(key, String(value)),
@@ -14,10 +16,13 @@ const {
   queueDispatchSubmission,
   replayDispatchQueue,
   getDispatchQueueDepth,
-  getDispatchQueueStats
+  getDispatchQueueStats,
+  retryExhaustedDispatches
 } = await import('../lib/dispatch-offline-queue.ts');
 
 const queueKey = 'already_here_dispatch_offline_queue_v1';
+
+const receipt = (key) => Response.json({ ok: true, dispatchId: `AH-${key}` });
 
 function queuedRecords() {
   return JSON.parse(store.get(queueKey) ?? '[]');
@@ -31,7 +36,7 @@ formData.set('siteCity', 'Phoenix');
 formData.set('serviceType', 'Smart Hands');
 formData.set('message', 'Queued while offline.');
 
-const record = queueDispatchSubmission(formData);
+const record = (await queueDispatchSubmission(formData)).record;
 assert.ok(record, 'record queued');
 assert.equal(record.status, 'queued');
 assert.equal(record.attempts, 0);
@@ -88,7 +93,7 @@ assert.equal(getDispatchQueueDepth(), 0, 'dead letters do not count as pending')
 
 // Recovery: a healthy endpoint replays a due record.
 store.set(queueKey, JSON.stringify([{ ...record, status: 'queued' }]));
-globalThis.fetch = async () => new Response('{"ok":true}', { status: 200 });
+globalThis.fetch = async () => receipt(record.fields.idempotencyKey);
 const recovered = await replayDispatchQueue();
 assert.equal(recovered.replayed, 1);
 assert.equal(queuedRecords().length, 0);
@@ -102,7 +107,7 @@ let concurrentFetchCalls = 0;
 globalThis.fetch = async () => {
   concurrentFetchCalls += 1;
   await fetchGate;
-  return new Response('{"ok":true}', { status: 200 });
+  return receipt(record.fields.idempotencyKey);
 };
 
 const pendingReplay = replayDispatchQueue();
@@ -111,7 +116,7 @@ const lateForm = new FormData();
 lateForm.set('fullName', 'Late Sender');
 lateForm.set('email', 'late@example.com');
 lateForm.set('message', 'Enqueued mid-replay.');
-const lateRecord = queueDispatchSubmission(lateForm);
+const lateRecord = (await queueDispatchSubmission(lateForm)).record;
 assert.ok(lateRecord, 'late record queued while replay pending');
 assert.equal(queuedRecords().length, 2, 'both records present before replay commits');
 
@@ -130,7 +135,7 @@ assert.equal(survivors[0].id, lateRecord.id);
 assert.equal(survivors[0].status, 'queued');
 
 // After the pass settles, a fresh replay picks up the late record.
-globalThis.fetch = async () => { concurrentFetchCalls += 1; return new Response('{"ok":true}', { status: 200 }); };
+globalThis.fetch = async (_url, { body }) => { concurrentFetchCalls += 1; return receipt(body.get('idempotencyKey')); };
 const followUp = await replayDispatchQueue();
 assert.equal(followUp.replayed, 1);
 assert.equal(concurrentFetchCalls, 2);
@@ -145,7 +150,7 @@ assert.equal(thrown.attempted, 1);
 assert.equal(queuedRecords()[0].status, 'failed');
 assert.equal(queuedRecords()[0].lastError, 'network down');
 store.set(queueKey, JSON.stringify([{ ...record, id: 'offline-c', status: 'queued' }]));
-globalThis.fetch = async () => new Response('{"ok":true}', { status: 200 });
+globalThis.fetch = async () => receipt(record.fields.idempotencyKey);
 const afterThrow = await replayDispatchQueue();
 assert.equal(afterThrow.attempted, 1, 'guard released after a throwing pass');
 assert.equal(afterThrow.replayed, 1);
@@ -160,18 +165,115 @@ store.set(queueKey, JSON.stringify([{ ...record, id: 'offline-d', status: 'queue
 let postedKey;
 globalThis.fetch = async (input, init) => {
   postedKey = init.body.get('idempotencyKey');
-  return new Response('{"ok":true}', { status: 200 });
+  return receipt(record.fields.idempotencyKey);
 };
 const keyed = await replayDispatchQueue();
 assert.equal(keyed.replayed, 1);
 assert.equal(postedKey, record.fields.idempotencyKey, 'replay resends the same key verbatim');
 
+// A login page and a receipt for a different request must both leave work pending.
+for (const response of [
+  new Response('<html>Sign in</html>', { status: 200 }),
+  receipt('different-key')
+]) {
+  store.set(queueKey, JSON.stringify([{ ...record, status: 'queued' }]));
+  globalThis.fetch = async () => response;
+  const unconfirmed = await replayDispatchQueue();
+  assert.equal(unconfirmed.replayed, 0);
+  assert.equal(unconfirmed.remaining, 1);
+  assert.equal(queuedRecords()[0].id, record.id);
+}
+
+// A full queue must never evict an unsent request.
+store.delete(queueKey);
+for (let i = 0; i < 50; i++) {
+  assert.equal((await queueDispatchSubmission(formData)).status, 'saved');
+}
+const fullBefore = store.get(queueKey);
+assert.equal((await queueDispatchSubmission(formData)).status, 'full');
+assert.equal(store.get(queueKey), fullBefore);
+
+// A corrupt queue is preserved rather than treated as empty.
+store.set(queueKey, 'unreadable');
+assert.equal((await queueDispatchSubmission(formData)).status, 'unavailable');
+assert.equal(store.get(queueKey), 'unreadable');
+store.delete(queueKey);
+window.navigator.locks = undefined;
+assert.equal((await queueDispatchSubmission(formData)).status, 'unavailable');
+window.navigator.locks = locks;
+
 // A pre-minted key on the incoming FormData is preserved, not overwritten.
 const preKeyedForm = new FormData();
 preKeyedForm.set('fullName', 'Pre Keyed');
 preKeyedForm.set('idempotencyKey', '0123456789ABCDEFGHJKMNPQRS');
-const preKeyed = queueDispatchSubmission(preKeyedForm);
+const preKeyed = (await queueDispatchSubmission(preKeyedForm)).record;
 assert.equal(preKeyed.fields.idempotencyKey, '0123456789ABCDEFGHJKMNPQRS', 'existing intent key is preserved');
+
+
+// Regression: attachment intent is never reduced to a text-only queue record.
+store.delete(queueKey);
+const attached = new FormData();
+attached.set('idempotencyKey', preKeyed.fields.idempotencyKey);
+attached.set('message','Attachment required');
+attached.set('attachment', new File(['original bytes'], 'scope.pdf', {type:'application/pdf'}));
+assert.equal((await queueDispatchSubmission(attached)).status, 'attachment-required');
+assert.equal(queuedRecords().length, 0);
+assert.equal(attached.get('attachment').name,'scope.pdf');
+assert.equal(await attached.get('attachment').text(),'original bytes');
+assert.equal(attached.get('idempotencyKey'),preKeyed.fields.idempotencyKey);
+
+// Older rows with a file-loss notice are permanently blocked from automation,
+// even if an older version had attempted to send the text before upgrade.
+const unsafeLegacy = ['queued','failed','dead'].map((status,i)=>({
+ ...record,id:'legacy-'+i,status,fields:{...record.fields,idempotencyKey:'legacy-key-'+i},
+ attempts:status==='dead'?6:0,nextAttemptAt:null,fileNotice:'Attachment lost.pdf was not stored offline.'
+}));
+store.set(queueKey,JSON.stringify(unsafeLegacy));
+let blockedCalls=0;
+globalThis.fetch=async(_url,{body})=>{blockedCalls++;return receipt(body.get('idempotencyKey'))};
+assert.equal((await replayDispatchQueue()).blockedAttachments,3);
+assert.equal((await retryExhaustedDispatches()).blockedAttachments,3);
+assert.equal(blockedCalls,0);
+assert.deepEqual(queuedRecords(),unsafeLegacy,'legacy records retained byte-for-byte logically');
+assert.equal(getDispatchQueueStats().blockedAttachments.length,3);
+assert.equal(getDispatchQueueStats().dead,0);
+assert.equal(getDispatchQueueDepth(),0);
+const oldIntent=new FormData();oldIntent.set('idempotencyKey','legacy-key-0');
+assert.equal((await queueDispatchSubmission(oldIntent)).status,'attachment-required');
+
+// Exhausted text-only queue: explicit online retry, original keys and fields,
+// no deletion until each exact matching receipt. Once recovered, capacity opens.
+store.delete(queueKey);
+for(let i=0;i<50;i++){
+ const f=new FormData();f.set('idempotencyKey','exhausted-key-'+i);f.set('message','Saved scope '+i);
+ assert.equal((await queueDispatchSubmission(f)).status,'saved');
+}
+const deadRecords=queuedRecords().map(r=>({...r,status:'dead',attempts:6,nextAttemptAt:null}));
+store.set(queueKey,JSON.stringify(deadRecords));
+assert.equal((await queueDispatchSubmission(formData)).status,'full');
+window.navigator.onLine=false;
+await assert.rejects(()=>retryExhaustedDispatches(),/Reconnect/);
+assert.deepEqual(queuedRecords(),deadRecords);
+window.navigator.onLine=true;
+assert.equal((await replayDispatchQueue()).attempted,0);
+const posted=[];
+globalThis.fetch=async(_url,{body})=>{
+ posted.push([body.get('idempotencyKey'),body.get('message')]);
+ return receipt(body.get('idempotencyKey'));
+};
+const retried=await retryExhaustedDispatches();
+assert.equal(retried.replayed,50);
+assert.deepEqual(posted,deadRecords.map(r=>[r.fields.idempotencyKey,r.fields.message]));
+assert.equal(queuedRecords().length,0);
+assert.equal((await queueDispatchSubmission(formData)).status,'saved');
+// An unsuccessful manual retry keeps the same idempotency key and restarts bounded backoff.
+const firstDead={...deadRecords[0]};store.set(queueKey,JSON.stringify([firstDead]));
+globalThis.fetch=async()=>new Response('down',{status:503});
+assert.equal((await retryExhaustedDispatches()).remaining,1);
+assert.equal(queuedRecords()[0].fields.idempotencyKey,firstDead.fields.idempotencyKey);
+assert.equal(queuedRecords()[0].status,'failed');
+assert.equal(queuedRecords()[0].attempts,1);
+assert.ok(queuedRecords()[0].nextAttemptAt);
 
 globalThis.fetch = originalFetch;
 console.log('dispatch offline queue tests passed');

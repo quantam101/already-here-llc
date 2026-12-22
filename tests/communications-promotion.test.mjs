@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';
+const directory=mkdtempSync(join(tmpdir(),'canonical-promotion-'));
+process.env.NODE_ENV='test';process.env.CANONICAL_STORE_TYPE='sqlite';process.env.CANONICAL_SQLITE_PATH=join(directory,'canonical.db');
+for(const k of ['VERCEL','OCI_CANONICAL_URL','OCI_CANONICAL_API_KEY','UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN','RESEND_API_KEY','DISPATCH_TO_EMAIL','FORMSPREE_ENDPOINT'])delete process.env[k];
+const secret='promotion-only-test-01234567890123456',linkSecret='separate-link-test-01234567890123456',instanceId='already-here-test';
+process.env.COMMUNICATIONS_PROMOTE_SECRET=secret;process.env.COMMUNICATIONS_LINK_SECRET=linkSecret;process.env.COMMUNICATIONS_LINK_INSTANCE=instanceId;
+const {POST:dispatchPOST}=await import('../app/api/dispatch/route.ts');
+const {POST:promotePOST}=await import('../app/api/communications-promote/route.js');
+const {POST:linkPOST}=await import('../app/api/communications-link/route.js');
+const {encodePromotion,signature}=await import('../app/api/communications-promote/promote.mjs');
+const {encodeLink,signRequest}=await import('../app/api/communications-link/bridge.mjs');
+const {getCanonicalStore,resetCanonicalStore}=await import('../lib/canonical-store.ts');
+const key='X'.repeat(30);
+const form=()=>{const f=new FormData();for(const[k,v]of Object.entries({idempotencyKey:key,fullName:'Isolated Synthetic Person',company:'Synthetic Test LLC',email:'test@example.invalid',phone:'+16025550100',siteCity:'Phoenix',siteZip:'85007',serviceType:'Onsite smart hands / break-fix',message:'Synthetic urgent request, never dispatch',requestedWindow:'Same-day preferred'}))f.set(k,v);return f};
+const localSubmit=()=>dispatchPOST(new Request('http://localhost/api/dispatch',{method:'POST',body:form(),headers:{'x-ah-local-proof':'true','x-real-ip':'192.0.2.22'}}));
+const promote=(v,forged=false)=>{const raw=encodePromotion(v),ts=String(Math.floor(Date.now()/1000));return promotePOST(new Request('http://localhost/api/communications-promote',{method:'POST',headers:{'Content-Type':'application/json','X-AH-Promote-Timestamp':ts,'X-AH-Promote-Signature':forged?'0'.repeat(64):signature(secret,ts,raw)},body:raw}));};
+const link=v=>{const raw=encodeLink(v),ts=String(Math.floor(Date.now()/1000));return linkPOST(new Request('http://localhost/api/communications-link',{method:'POST',headers:{'Content-Type':'application/json','X-AH-Link-Timestamp':ts,'X-AH-Link-Signature':signRequest(linkSecret,ts,raw)},body:raw}));};
+try{
+ const first=await localSubmit();assert.equal(first.status,200);const receipt=await first.json();assert.equal(receipt.ok,true);assert.equal(receipt.delivery,'local_proof_only');assert.equal(receipt.dispatchId,'AH-'+key);
+ const retry=await localSubmit();assert.equal((await retry.json()).dispatchId,receipt.dispatchId);
+ const store=getCanonicalStore();assert.equal((await store.queryTable('dispatches')).length,1);assert.equal((await store.queryTable('jobs')).length,0);
+ const verified={instanceId,dispatchId:receipt.dispatchId,confirmed:true,siteAddress:'123 Synthetic Test Lane',siteCity:'Phoenix',siteState:'AZ',siteZip:'85007',nonce:'a'.repeat(32)};
+ assert.equal((await promote(verified,true)).status,403);
+ assert.equal((await promote({...verified,dispatchId:'AH-'+'B'.repeat(30)})).status,404);
+ const created=await promote(verified);assert.equal(created.status,200);const {result}=await created.json();assert.equal(result.dispatchClearance,'not_verified');
+ assert.equal((await store.queryTable('jobs')).length,1);assert.equal((await store.getRecord('jobs',result.jobId)).status,'queued_for_review');
+ assert.equal((await store.getRecord('jobs',result.jobId)).requested_window,'Same-day preferred');
+ const retries=await Promise.all(Array.from({length:20},()=>promote(verified)));assert.ok(retries.every(r=>r.status===200));assert.equal((await store.queryTable('jobs')).length,1);
+ assert.equal((await promote({...verified,siteAddress:'Conflicting Site'})).status,409);
+ const independentPhone={instanceId,ticketId:'b'.repeat(32),jobId:result.jobId,assignmentId:null,technicianId:null,partnerId:null};
+ assert.equal((await link(independentPhone)).status,200);assert.equal((await link(independentPhone)).status,200);
+ assert.equal((await store.queryTable('communications')).length,1);assert.equal((await store.queryTable('assignments')).length,0);
+ assert.equal((await link({...independentPhone,ticketId:'c'.repeat(32),assignmentId:'assignment_'+'d'.repeat(16),technicianId:'tech_'+'e'.repeat(16),partnerId:'org_'+'f'.repeat(16)})).status,409);
+ console.log('PASS actual local-only urgent website route → canonical receipt → owner review-only promotion → independent phone ticket reference, 20 retries, one job, one communication, zero assignments.');
+}finally{resetCanonicalStore();rmSync(directory,{recursive:true,force:true});}

@@ -266,3 +266,8 @@ textarea {
     text-align: center;
   }
 }
+
+/* Reserve space at the end of mobile marketing pages so quick actions cannot cover the footer. */
+@media (max-width: 767px) {
+  body:has([data-testid="mobile-quick-actions"]) { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
+}

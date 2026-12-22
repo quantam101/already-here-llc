@@ -432,7 +432,7 @@ export async function POST(request: Request) {
   const deduplicatedResponse = (prior: Record<string, unknown> | undefined) => NextResponse.json({
     ok: true,
     deduplicated: true,
-    dispatchId: typeof prior?.dispatch_id === 'string' ? prior.dispatch_id : undefined,
+    dispatchId: typeof prior?.dispatch_id === 'string' ? prior.dispatch_id : dispatchId,
     message: 'Submission already received.'
   });
   let idempotencyClaimed = false;

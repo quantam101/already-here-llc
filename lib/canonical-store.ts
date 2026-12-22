@@ -872,6 +872,11 @@ export function getCanonicalStore(): CanonicalStore {
   return sharedStore;
 }
 
+/** Check the actual selected store, not only configuration (SQLite may fall back to memory). */
+export function isCanonicalStoreInstanceDurable(store: CanonicalStore): boolean {
+  return store instanceof SqliteCanonicalStore || store instanceof UpstashCanonicalStore || store instanceof RemoteCanonicalStore;
+}
+
 export function resetCanonicalStore(): void {
   if (sharedStore) {
     sharedStore.close();
