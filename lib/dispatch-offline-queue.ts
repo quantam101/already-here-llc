@@ -13,6 +13,9 @@ export type OfflineDispatchRecord = {
 };
 
 const queueKey = 'already_here_dispatch_offline_queue_v1';
+const rateLimitKey = queueKey + '-rate-limit-until';
+export const dispatchQueueChangeEvent = 'already-here-dispatch-queue-change';
+const defaultRateLimitDelayMs = 60_000;
 const maxStoredRecords = 50;
 const storageLock = 'already-here-dispatch-queue-storage';
 const replayLock = 'already-here-dispatch-queue-replay';
@@ -74,8 +77,42 @@ function withQueueLock<T>(name: string, task: () => T | Promise<T>): Promise<T> 
   return locks.request(name, () => task());
 }
 
+function announceQueueChange(): void {
+  window.dispatchEvent?.(new Event(dispatchQueueChangeEvent));
+}
+
 function writeQueue(records: OfflineDispatchRecord[]): void {
   window.localStorage.setItem(queueKey, JSON.stringify(records));
+  announceQueueChange();
+}
+
+function rateLimitUntil(): number {
+  const raw = window.localStorage.getItem(rateLimitKey);
+  if (raw === null) return 0;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 8.64e15) {
+    throw new Error('Stored dispatch rate-limit deadline could not be read safely.');
+  }
+  return value;
+}
+
+// A 429 is an endpoint-wide pause, not a failed delivery attempt. Store a
+// single deadline for the origin, including across tabs, reloads and enqueues.
+export async function deferDispatchQueueForRateLimit(response: Response): Promise<void> {
+  if (response.status !== 429) return;
+  const now = Date.now();
+  const retryAfter = response.headers.get('Retry-After')?.trim();
+  const suppliedDeadline = retryAfter && /^\d+$/.test(retryAfter)
+    ? now + Number(retryAfter) * 1000
+    : retryAfter ? Date.parse(retryAfter) : NaN;
+  const deadline = Number.isFinite(suppliedDeadline) && suppliedDeadline <= 8.64e15
+    ? Math.max(now + 1000, suppliedDeadline)
+    : now + defaultRateLimitDelayMs;
+  await withQueueLock(storageLock, () => {
+    const until = Math.max(deadline, rateLimitUntil());
+    window.localStorage.setItem(rateLimitKey, String(until));
+    announceQueueChange();
+  });
 }
 
 export type QueueDispatchResult =
@@ -176,10 +213,16 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
   let replayed = 0;
   let deferred = 0;
 
-
+  if (rateLimitUntil() > now) return summarizeQueue(records, 0, 0, records.filter(pendingRecord).length);
   for (const record of records) {
     if (hasBlockedAttachment(record) || record.status === 'replayed') continue;
     if (record.status === 'dead') continue;
+    // A concurrent direct form submission can observe a 429 while this pass
+    // is running. Do not send the remainder of the snapshot in that case.
+    if (rateLimitUntil() > Date.now()) {
+      const remaining = readQueue();
+      return summarizeQueue(remaining, attempted, replayed, remaining.filter(pendingRecord).length);
+    }
 
     if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > now) {
       deferred += 1;
@@ -194,11 +237,15 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 30_000);
     let outcome: OfflineDispatchRecord | null = null;
+    let rateLimited: Response | null = null;
     try {
       const response = await fetch(record.endpoint, { method: 'POST', body: formData, signal: controller.signal, redirect: 'error' });
-      const body: unknown = await response.json().catch(() => null);
-      if (!confirmsDispatchReceipt(response, body, record.fields.idempotencyKey)) {
-        throw new Error(response.ok ? 'Dispatch receipt missing or mismatched' : `Replay failed with status ${response.status}`);
+      if (response.status === 429) rateLimited = response;
+      else {
+        const body: unknown = await response.json().catch(() => null);
+        if (!confirmsDispatchReceipt(response, body, record.fields.idempotencyKey)) {
+          throw new Error(response.ok ? 'Dispatch receipt missing or mismatched' : `Replay failed with status ${response.status}`);
+        }
       }
     } catch (error) {
       const attempts = record.attempts + 1;
@@ -214,6 +261,13 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
       };
     } finally {
       clearTimeout(deadline);
+    }
+    if (rateLimited) {
+      await deferDispatchQueueForRateLimit(rateLimited);
+      // Original request and attempt budget remain exactly as stored.
+      // Stop on the first 429, including when storage throws.
+      const remaining = readQueue();
+      return summarizeQueue(remaining, attempted, replayed, remaining.filter(pendingRecord).length);
     }
     // Stop if the browser cannot checkpoint. The same key remains retryable.
     await commitRecord(record.id, outcome);
@@ -259,14 +313,19 @@ export function getDispatchQueueDepth(): number {
 
 export function getDispatchQueueStats(): { queued: number; dead: number; blockedAttachments: Array<{ dispatchId: string; fileNotice: string }>; nextRetryAt: string | null; unavailable: boolean } {
   let records: OfflineDispatchRecord[];
-  try { records = readQueue(); } catch {
+  let cooldown: number;
+  try { records = readQueue(); cooldown = rateLimitUntil(); } catch {
     return { queued: 0, dead: 0, blockedAttachments: [], nextRetryAt: null, unavailable: true };
   }
   const pending = records.filter(pendingRecord);
-  const nextRetryAt = pending
-    .map((record) => record.nextAttemptAt)
-    .filter((value): value is string => Boolean(value))
-    .sort()[0] ?? null;
+  // A queued record without an explicit retry date is due now. Rate-limited
+  // records cannot become eligible before the shared cooldown.
+  const earliest = Math.min(...pending.map((record) => {
+    const at = record.nextAttemptAt ? Date.parse(record.nextAttemptAt) : 0;
+    return Number.isFinite(at) ? at : 0;
+  }));
+  const next = Math.max(earliest, cooldown);
+  const nextRetryAt = pending.length && next > Date.now() ? new Date(next).toISOString() : null;
   return {
     queued: pending.length,
     dead: records.filter((record) => record.status === 'dead' && !hasBlockedAttachment(record)).length,

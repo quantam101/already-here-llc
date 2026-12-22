@@ -9,6 +9,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:[0-9]+$/);
 const QUEUE='already_here_dispatch_offline_queue_v1';
 const posted=[];
 let failNext=true;
+let rateTest=null;
 function bodyField(s,name){return new RegExp('name="'+name+'"\\r\\n\\r\\n([^\\r\\n]*)').exec(s)?.[1]}
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
@@ -20,7 +21,14 @@ function bodyField(s,name){return new RegExp('name="'+name+'"\\r\\n\\r\\n([^\\r\
    if(url.pathname==='/api/dispatch'&&req.method()==='POST'){
     const data=req.postDataBuffer()?.toString()||'',key=bodyField(data,'idempotencyKey');
     assert.ok(key,'idempotency key present');
-    posted.push({key,data});
+    const at=Date.now();
+    let rateLimited=false;
+    if(rateTest){
+      if(rateTest.resetAt<=at){rateTest.resetAt=at+2000;rateTest.count=0;}
+      rateTest.count+=1;rateLimited=rateTest.count>5;
+    }
+    posted.push({key,data,at,status:rateLimited?429:200});
+    if(rateLimited)return route.fulfill({status:429,headers:{'Retry-After':'2'},contentType:'application/json',body:'{"message":"Too many submissions"}'});
     if(failNext){failNext=false;return route.fulfill({status:503,contentType:'application/json',body:'{"ok":false}'});}
     return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,dispatchId:'AH-'+key})});
    }
@@ -70,7 +78,30 @@ function bodyField(s,name){return new RegExp('name="'+name+'"\\r\\n\\r\\n([^\\r\
   const remaining=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)||'[]'),QUEUE);
   assert.deepEqual(remaining,[rows.at(-1)]);
   assert.equal(await p.getByText('Earlier browser versions saved these requests without their attachment files.',{exact:false}).isVisible(),true);
-  console.log(JSON.stringify({attachment:{offlinePosts:0,onlineAttempts:2,sameKey:true,fileBytesPreserved:true},explicitTwoTabRetry:{textRecovered:49,legacyBlocked:1,duplicatePosts:0}}));
+  // Simulate the real five-per-window limit. Keep one form open throughout,
+  // and reload the other tab: persisted cooldown must survive reload and the
+  // overdue work must resume without reconnect or another button click.
+  rateTest={count:0,resetAt:0};
+  const bulkKeys=Array.from({length:8},(_,i)=>'B'.repeat(25)+i);
+  const bulkRows=bulkKeys.map((key,i)=>({...base,id:'rate-'+i,fields:{idempotencyKey:key,message:'Test rate limit '+i}}));
+  await p.evaluate(({key,rows})=>localStorage.setItem(key,JSON.stringify(rows)),{key:QUEUE,rows:bulkRows});
+  await p.goto(origin+'/dispatch');
+  await p.getByText('8 saved dispatch request(s) exhausted',{exact:false}).waitFor();
+  const rateStart=posted.length;
+  await p.getByRole('button',{name:'Retry exhausted dispatches now'}).click();
+  await p.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'[]').length===3 && Number(localStorage.getItem(key+'-rate-limit-until'))>Date.now(),QUEUE);
+  const firstWindow=posted.slice(rateStart);
+  assert.deepEqual(firstWindow.map(x=>x.status),[200,200,200,200,200,429]);
+  const paused=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)||'[]'),QUEUE);
+  assert.deepEqual(paused.map(r=>r.fields.idempotencyKey),bulkKeys.slice(5));
+  assert.ok(paused.every(r=>r.status==='queued'&&r.attempts===0));
+  await p2.reload();
+  await p.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'[]').length===0,QUEUE,{timeout:15000});
+  const allRatePosts=posted.slice(rateStart),accepted=allRatePosts.filter(x=>x.status===200);
+  assert.deepEqual(accepted.map(x=>x.key),bulkKeys);
+  assert.equal(allRatePosts.filter(x=>x.status===429).length,1);
+  assert.ok(allRatePosts[6].at-allRatePosts[5].at>=1800,'retry waited for server cooldown');
+  console.log(JSON.stringify({attachment:{offlinePosts:0,onlineAttempts:2,sameKey:true,fileBytesPreserved:true},explicitTwoTabRetry:{textRecovered:49,legacyBlocked:1,duplicatePosts:0},rateLimitedRecovery:{uniqueConfirmed:accepted.length,rateLimitedPosts:1,automaticAfterCooldown:true,reloadedSecondTab:true}}));
   await context.close();
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});

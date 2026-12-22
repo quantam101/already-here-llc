@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
-import { confirmsDispatchReceipt, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
+import { confirmsDispatchReceipt, deferDispatchQueueForRateLimit, dispatchQueueChangeEvent, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 
 type SubmitState = {
@@ -19,6 +19,10 @@ const maxFileSize = 10 * 1024 * 1024;
 export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   const router = useRouter();
   const intentKey = useRef<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [initialUrgent] = useState(urgent);
+  const priorUrgent = useRef(urgent);
+  const touched = useRef(new Set<string>());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -30,39 +34,81 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
 
   useEffect(() => {
     let active = true;
-
-    async function replay() {
-      if (!navigator.onLine) {
-        if (active) updateDepth();
-        return;
-      }
-
-      const result = await replayDispatchQueue().catch(() => null);
-      if (!active) return;
-      setQueueStats(getDispatchQueueStats());
-      setState((current) => ({
-        ...current,
-        queueDepth: result?.remaining ?? getDispatchQueueDepth(),
-        queued: (result?.remaining ?? getDispatchQueueDepth()) > 0
-      }));
-    }
+    let running = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     function updateDepth() {
-      const queueDepth = getDispatchQueueDepth();
-      setQueueStats(getDispatchQueueStats());
-      setState((current) => ({ ...current, queueDepth, queued: queueDepth > 0 }));
+      const stats = getDispatchQueueStats();
+      if (active) {
+        setQueueStats(stats);
+        setState((current) => ({ ...current, queueDepth: stats.queued, queued: stats.queued > 0 }));
+      }
+      return stats;
     }
 
-    updateDepth();
-    void replay();
-    window.addEventListener('online', replay);
-    window.addEventListener('storage', updateDepth);
+    function schedule(minDelay = 250) {
+      clearTimeout(timer);
+      const stats = updateDepth();
+      if (!active || running || !navigator.onLine || stats.unavailable || !stats.queued) return;
+      const due = stats.nextRetryAt ? Date.parse(stats.nextRetryAt) - Date.now() : 0;
+      timer = setTimeout(() => void replay(), Math.min(2_147_483_647, Math.max(minDelay, due)));
+    }
+
+    async function replay() {
+      if (!active || running || !navigator.onLine) return;
+      running = true;
+      let failed = false;
+      try {
+        await replayDispatchQueue();
+      } catch {
+        // Lock/storage failures leave requests untouched. Avoid a tight loop.
+        failed = true;
+      } finally {
+        running = false;
+        if (active) schedule(failed ? 30_000 : 250);
+      }
+    }
+
+    function queueChanged() { schedule(); }
+    function disconnected() { clearTimeout(timer); if (active) updateDepth(); }
+
+    schedule();
+    window.addEventListener('online', queueChanged);
+    window.addEventListener('offline', disconnected);
+    window.addEventListener('storage', queueChanged);
+    window.addEventListener(dispatchQueueChangeEvent, queueChanged);
     return () => {
       active = false;
-      window.removeEventListener('online', replay);
-      window.removeEventListener('storage', updateDepth);
+      clearTimeout(timer);
+      window.removeEventListener('online', queueChanged);
+      window.removeEventListener('offline', disconnected);
+      window.removeEventListener('storage', queueChanged);
+      window.removeEventListener(dispatchQueueChangeEvent, queueChanged);
     };
   }, []);
+
+  useEffect(() => {
+    if (priorUrgent.current === urgent) return;
+    priorUrgent.current = urgent;
+    // The in-page CTA changes intent, not the user's draft. Never mutate an
+    // attempted request (its idempotency key may already have been accepted).
+    // Preserve explicit choices, including a manually cleared timing field.
+    const form = formRef.current;
+    if (!form || intentKey.current) return;
+    const service = form.elements.namedItem('serviceType');
+    const timing = form.elements.namedItem('requestedWindow');
+    const date = form.elements.namedItem('requestedDate');
+    const time = form.elements.namedItem('requestedTime');
+    if (service instanceof HTMLSelectElement && !touched.current.has('serviceType')) {
+      service.value = urgent ? 'Onsite smart hands / break-fix' : '';
+    }
+    if (timing instanceof HTMLInputElement && !touched.current.has('requestedWindow') &&
+        !(date instanceof HTMLInputElement && date.value) &&
+        !(time instanceof HTMLInputElement && time.value) &&
+        !touched.current.has('requestedDate') && !touched.current.has('requestedTime')) {
+      timing.value = urgent ? 'Same-day onsite requested' : '';
+    }
+  }, [urgent]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,6 +158,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
+      if (response.status === 429) await deferDispatchQueueForRateLimit(response);
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
       if (!confirmsDispatchReceipt(response, payload, key)) {
         throw new Error(payload?.message || 'The server did not confirm this dispatch.');
@@ -164,7 +211,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   }
 
   return (
-    <form id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={() => { intentKey.current = null; }} encType="multipart/form-data" noValidate>
+    <form ref={formRef} id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={(event) => { intentKey.current = null; if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) touched.current.add(event.target.name); }} encType="multipart/form-data" noValidate>
       {urgent ? <p className="mb-4 rounded-2xl border border-action/30 bg-white px-4 py-3 text-sm text-navy">Same-day onsite request: $175/hr, $350 minimum, subject to availability and written confirmation. Edit timing below.</p> : null}
       <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
       <p className="mb-4 text-sm font-semibold text-navy">Contact and service details <span className="text-slate-500">(required fields marked *)</span></p>
@@ -191,7 +238,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
         </label>
         <label className="grid content-start gap-2 text-sm font-medium text-navy">
           <span>Service type <span className="text-action">*</span></span>
-          <select name="serviceType" required defaultValue={urgent ? "Onsite smart hands / break-fix" : ""} className="link-ring rounded-2xl border border-borderBrand bg-white px-4 py-3 text-sm text-ink">
+          <select name="serviceType" required defaultValue={initialUrgent ? "Onsite smart hands / break-fix" : ""} className="link-ring rounded-2xl border border-borderBrand bg-white px-4 py-3 text-sm text-ink">
             <option value="" disabled>Select a service type</option>
             {dispatchTypes.map((type) => <option key={type} value={type}>{type}</option>)}
           </select>
@@ -203,7 +250,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       </label>
       <label className="mt-5 grid gap-2 text-sm font-medium text-navy">
         Requested timing / urgency (optional)
-        <input name="requestedWindow" aria-label="Requested timing / urgency (optional)" defaultValue={urgent ? "Same-day onsite requested" : ""} maxLength={160} className="link-ring rounded-2xl border border-borderBrand px-4 py-3 text-sm text-ink placeholder:text-slate-400" placeholder="Timing, due-by requirement or access note" />
+        <input name="requestedWindow" aria-label="Requested timing / urgency (optional)" defaultValue={initialUrgent ? "Same-day onsite requested" : ""} maxLength={160} className="link-ring rounded-2xl border border-borderBrand px-4 py-3 text-sm text-ink placeholder:text-slate-400" placeholder="Timing, due-by requirement or access note" />
       </label>
       <details className="mt-5 rounded-2xl border border-borderBrand p-4">
         <summary className="link-ring cursor-pointer text-sm font-semibold text-navy">Add optional scheduling, ticket reference or attachment</summary>

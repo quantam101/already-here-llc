@@ -1,7 +1,7 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 const hash=(...c)=>createHash('sha256').update(c.join('::')).digest('hex').slice(0,16);
 const cid=(p,...c)=>p+'_'+hash(...c);
-const receiptPattern=/^AH-(?:[A-Za-z0-9]{26,40}|\d{8}T\d{6}Z-[A-F0-9]{8})$/;
+const receiptPattern=/^AH-[A-Za-z0-9]{26,40}$/;
 const token=(x,p)=>typeof x==='string'&&new RegExp('^'+p+'_[a-f0-9]{16}$').test(x);
 const clean=(x,n)=>typeof x==='string'&&x.length<=n&&x.trim()===x&&x.length>0;
 export const signature=(secret,ts,raw)=>createHmac('sha256',secret).update('dispatch-promote-v1\n'+ts+'\n'+raw).digest('hex');
@@ -15,23 +15,20 @@ export function encodePromotion(v){
  return JSON.stringify({instanceId:v.instanceId,dispatchId:v.dispatchId,confirmed:true,siteAddress:v.siteAddress,siteCity:v.siteCity,siteState:v.siteState,siteZip:v.siteZip,nonce:v.nonce});
 }
 // Query existing website intake only; no phone matching, no inferred location or approval.
-// Reconcile existing receipt and deterministic dispatch/opportunity chain.
+// Reconcile bound submission receipt and deterministic dispatch/opportunity chain. Legacy unbound receipts require owner review.
 export async function promote(store,v){
  encodePromotion(v);
- const rows=await store.queryTable('leads',1000);
- require(rows.length<1000,409,'Lead scan capped; manual exact-record review required');
- const leads=rows.filter(r=>r.source_channel==='website_dispatch_form'&&typeof r.title==='string'&&r.title.startsWith('['+v.dispatchId+'] '));
- require(leads.length===1,leads.length?409:404,'Exact website receipt not uniquely resolved');
- const lead=leads[0];
- require(token(lead.id,'lead')&&token(lead.organization_id,'org')&&token(lead.contact_id,'contact')&&lead.lane==='Dispatch',409,'Receipt not a canonical dispatch lead');
  const idempotencyKey=v.dispatchId.slice(3);
- if(/^[A-Za-z0-9]{26,40}$/.test(idempotencyKey)){
-   const marker=await store.getRecord('dispatch_submission',idempotencyKey);
-   require(marker?.status==='done'&&marker.dispatch_id===v.dispatchId,409,'Receipt completeness unverified');
- }
+ const marker=await store.getRecord('dispatch_submission',idempotencyKey);
+ require(marker,404,'Exact canonical submission receipt not found');
+ require(marker.status==='done'&&marker.dispatch_id===v.dispatchId&&marker.source==='dispatch'&&['resend','formspree','local_proof_only'].includes(marker.delivery)&&token(marker.lead_id,'lead')&&token(marker.opportunity_id,'opp')&&token(marker.canonical_dispatch_id,'dispatch'),409,'Receipt provenance incomplete; manual review required');
+ require(marker.delivery!=='local_proof_only'||process.env.NODE_ENV!=='production',409,'Local-proof receipt cannot be promoted in production');
+ const lead=await store.getRecord('leads',marker.lead_id);
+ require(lead?.id===marker.lead_id&&lead.source_channel==='website_dispatch_form'&&typeof lead.title==='string'&&lead.title.startsWith('['+v.dispatchId+'] ')&&token(lead.organization_id,'org')&&token(lead.contact_id,'contact')&&lead.lane==='Dispatch',409,'Bound website dispatch lead unavailable');
  let raw;try{raw=JSON.parse(lead.raw_payload_json)}catch{throw new Stop(409,'Website provenance malformed')}
  require(raw?.source==='website_dispatch_form'&&raw.title===lead.title&&raw.body===lead.body&&clean(raw.fullName,120)&&clean(raw.company,160)&&clean(raw.email,160)&&clean(raw.serviceType,120)&&clean(raw.body,3000),409,'Lead provenance incomplete');
  const opportunityId=cid('opp',lead.id,'Dispatch'),dispatchId=cid('dispatch',opportunityId),jobId=cid('job',opportunityId);
+ require(marker.opportunity_id===opportunityId&&marker.canonical_dispatch_id===dispatchId,409,'Receipt chain mismatch');
  const [opp,dispatch,org,contact]=await Promise.all([store.getRecord('opportunities',opportunityId),store.getRecord('dispatches',dispatchId),store.getRecord('organizations',lead.organization_id),store.getRecord('contacts',lead.contact_id)]);
  require(opp?.id===opportunityId&&opp.lead_id===lead.id&&opp.lane==='Dispatch'&&dispatch?.id===dispatchId&&dispatch.job_id===jobId&&org?.id===lead.organization_id&&contact?.id===lead.contact_id&&contact.organization_id===lead.organization_id,409,'Canonical intake chain incomplete');
  const fingerprint=createHash('sha256').update(JSON.stringify([lead.id,v.dispatchId,v.siteAddress,v.siteCity,v.siteState,v.siteZip])).digest('hex');
@@ -48,8 +45,10 @@ export async function promote(store,v){
  const claim=await store.claimEvent('dispatch_promotion_claims',claimId,{source:'website_dispatch_promotion',job_id:jobId,promotion_fingerprint:fingerprint},{leaseMs:120000});
  if(claim!=='claimed'){if(await check())return {jobId,dispatchId,sourceReceipt:v.dispatchId,disposition:'already_linked',dispatchClearance:'not_verified'};throw new Stop(409,'Promotion pending or conflicting; retry identical request');}
  if(await check())return {jobId,dispatchId,sourceReceipt:v.dispatchId,disposition:'already_linked',dispatchClearance:'not_verified'};
+ const requestedDate=typeof raw.requestedDate==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(raw.requestedDate)&&Number.isFinite(Date.parse(raw.requestedDate))&&new Date(raw.requestedDate).toISOString().slice(0,10)===raw.requestedDate?raw.requestedDate:null;
+ const requestedTime=typeof raw.requestedTime==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(raw.requestedTime)?raw.requestedTime:null;
  const now=new Date().toISOString();
- const record={id:jobId,organization_id:lead.organization_id,contact_id:lead.contact_id,source:'website_dispatch_promotion',source_id:v.dispatchId,customer_name:raw.fullName,company:raw.company,email:raw.email,phone:typeof raw.phone==='string'?raw.phone:null,site_address:v.siteAddress,site_city:v.siteCity,site_state:v.siteState,site_zip:v.siteZip||null,scope:raw.body,service_type:raw.serviceType,priority:'normal',requested_date:null,requested_window:typeof raw.requestedWindow==='string'?raw.requestedWindow:null,required_skills:[],required_certifications:[],required_tools:[],rate_budget_cents:0,estimated_value_cents:0,status:'queued_for_review',created_at:now,updated_at:now,promotion_fingerprint:fingerprint,source_lead_id:lead.id,source_dispatch_id:dispatchId,approval_required:1};
+ const record={id:jobId,organization_id:lead.organization_id,contact_id:lead.contact_id,source:'website_dispatch_promotion',source_id:v.dispatchId,customer_name:raw.fullName,company:raw.company,email:raw.email,phone:typeof raw.phone==='string'?raw.phone:null,site_address:v.siteAddress,site_city:v.siteCity,site_state:v.siteState,site_zip:v.siteZip||null,scope:raw.body,service_type:raw.serviceType,priority:'normal',requested_date:requestedDate,requested_time:requestedTime,requested_window:typeof raw.requestedWindow==='string'?raw.requestedWindow:null,required_skills:[],required_certifications:[],required_tools:[],rate_budget_cents:0,estimated_value_cents:0,status:'queued_for_review',created_at:now,updated_at:now,promotion_fingerprint:fingerprint,source_lead_id:lead.id,source_dispatch_id:dispatchId,approval_required:1};
  const w=await store.executeWrites([{table:'jobs',id:jobId,action:'insert',record}]);require(w.ok,503,'Canonical job write unconfirmed');require(await check(),503,'Canonical job receipt unconfirmed');
  await store.executeWrites([{table:'dispatch_promotion_claims',id:claimId,action:'upsert',record:{status:'done',job_id:jobId,promotion_fingerprint:fingerprint}}]);
  return {jobId,dispatchId,sourceReceipt:v.dispatchId,disposition:'queued_for_review',dispatchClearance:'not_verified'};

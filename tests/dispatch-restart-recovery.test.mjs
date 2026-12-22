@@ -19,8 +19,8 @@ if (!process.env.RECOVERY_DIR) {
 } else {
   const file = join(process.env.RECOVERY_DIR, 'queue.json');
   globalThis.window = { navigator: { locks: { request: async (_name, callback) => callback() } }, localStorage: {
-    getItem: () => { try { return readFileSync(file, 'utf8'); } catch { return null; } },
-    setItem: (_key, value) => writeFileSync(file, value)
+    getItem: (key) => { try { return readFileSync(key.endsWith('-rate-limit-until') ? file + '.cooldown' : file, 'utf8'); } catch { return null; } },
+    setItem: (key, value) => writeFileSync(key.endsWith('-rate-limit-until') ? file + '.cooldown' : file, value)
   } };
   const queue = await import('../lib/dispatch-offline-queue.ts');
   const stage = process.env.RECOVERY_STAGE;

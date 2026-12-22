@@ -112,7 +112,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           <p className="mb-6 rounded-2xl border border-borderBrand bg-soft px-5 py-4 text-sm leading-6 text-slate-600">
             Start with the required contact and request details. Add scheduling, access or files if they are available.
           </p>
-          <DispatchForm key={urgent ? "same-day" : "standard"} urgent={urgent} />
+          <DispatchForm urgent={urgent} />
         </div>
       </div>
     </div>

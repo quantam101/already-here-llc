@@ -22,7 +22,9 @@ export function makeLookup({instanceId,scope,id=null,query='',offset=0,limit=25}
 export function signLookup(secret,ts,raw){return mac(secret,'communications-lookup-request-v1',ts+'\n'+raw)}
 export function signLookupReply(secret,raw){return mac(secret,'communications-lookup-receipt-v1',raw)}
 function cleanJob(j){
- return {id:j.id,status:pick(j.status,JOB),serviceType:label(j.service_type,100),city:label(j.site_city,80),state:label(j.site_state,20),assignmentId:token(j.assignment_id,'assignment')?j.assignment_id:null,technicianId:token(j.assigned_technician_id,'tech')?j.assigned_technician_id:null};
+ const requestedDate=typeof j.requested_date==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(j.requested_date)&&Number.isFinite(Date.parse(j.requested_date))&&new Date(j.requested_date).toISOString().slice(0,10)===j.requested_date?j.requested_date:null;
+ const requestedTime=typeof j.requested_time==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(j.requested_time)?j.requested_time:null;
+ return {id:j.id,status:pick(j.status,JOB),serviceType:label(j.service_type,100),city:label(j.site_city,80),state:label(j.site_state,20),requestedDate,requestedTime,assignmentId:token(j.assignment_id,'assignment')?j.assignment_id:null,technicianId:token(j.assigned_technician_id,'tech')?j.assigned_technician_id:null};
 }
 function cleanTech(t){
  return {id:t.id,name:label(t.full_name),status:pick(t.status,TECH),workerPath:pick(t.worker_path,WORKER),city:label(t.city,80),state:label(t.state,20),partnerId:t.worker_path==='partner_company'&&token(t.organization_id,'org')?t.organization_id:null,dispatchClearance:'not_verified'};

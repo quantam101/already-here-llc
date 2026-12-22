@@ -17,7 +17,8 @@ const {
   replayDispatchQueue,
   getDispatchQueueDepth,
   getDispatchQueueStats,
-  retryExhaustedDispatches
+  retryExhaustedDispatches,
+  deferDispatchQueueForRateLimit
 } = await import('../lib/dispatch-offline-queue.ts');
 
 const queueKey = 'already_here_dispatch_offline_queue_v1';
@@ -274,6 +275,82 @@ assert.equal(queuedRecords()[0].fields.idempotencyKey,firstDead.fields.idempoten
 assert.equal(queuedRecords()[0].status,'failed');
 assert.equal(queuedRecords()[0].attempts,1);
 assert.ok(queuedRecords()[0].nextAttemptAt);
+
+// Actual dispatch route applies five requests per IP per minute. Verify a
+// bulk retry with fixed server clock, no real provider or production writes.
+const { POST } = await import('../app/api/dispatch/route.ts');
+const { getCanonicalStore, resetCanonicalStore } = await import('../lib/canonical-store.ts');
+const originalNow = Date.now;
+const oldEnv = { NODE_ENV: process.env.NODE_ENV, CANONICAL_STORE_TYPE: process.env.CANONICAL_STORE_TYPE, UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN };
+Object.assign(process.env, { NODE_ENV: 'test', CANONICAL_STORE_TYPE: 'memory', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '' });
+resetCanonicalStore();
+let fakeNow = originalNow();
+Date.now = () => fakeNow;
+store.delete(queueKey);
+try {
+  for (let i = 0; i < 8; i += 1) {
+    const fields = new FormData();
+    for (const [key, value] of formData.entries()) fields.set(key, value);
+    fields.set('message', 'Isolated rate limit case ' + i);
+    assert.equal((await queueDispatchSubmission(fields)).status, 'saved');
+  }
+  const originals = queuedRecords().map(r => ({ ...r, status: 'dead', attempts: 6 }));
+  store.set(queueKey, JSON.stringify(originals));
+  const ratePosts = [];
+  globalThis.fetch = async (_url, options) => {
+    const response = await POST(new Request('http://localhost/api/dispatch', {
+      ...options, headers: { 'x-ah-local-proof': 'true', 'x-real-ip': '203.0.113.199' }
+    }));
+    ratePosts.push({ key: options.body.get('idempotencyKey'), status: response.status });
+    if (response.status === 429) assert.equal(response.headers.get('retry-after'), '60');
+    return response;
+  };
+  const limited = await retryExhaustedDispatches();
+  assert.equal(limited.replayed, 5);
+  assert.equal(limited.attempted, 6, 'stop at first 429 rather than pounding limiter');
+  assert.equal(limited.remaining, 3);
+  assert.equal(limited.dead, 0);
+  assert.ok(queuedRecords().every(r => r.status === 'queued' && r.attempts === 0));
+  assert.equal(Date.parse(getDispatchQueueStats().nextRetryAt), fakeNow + 60_000);
+  assert.equal((await replayDispatchQueue()).attempted, 0);
+  assert.equal((await retryExhaustedDispatches()).attempted, 0, 'manual retry cannot bypass server cooldown');
+  // A newly enqueued row must also respect the shared cooldown.
+  const queuedLate = await queueDispatchSubmission(formData);
+  assert.equal(queuedLate.status, 'saved');
+  fakeNow += 59_999;
+  assert.equal((await replayDispatchQueue()).attempted, 0);
+  fakeNow += 1;
+  assert.equal((await replayDispatchQueue()).replayed, 4);
+  const done = await getCanonicalStore().queryTable('dispatch_submission', 100);
+  assert.equal(done.filter(r => r.status === 'done').length, 9);
+  assert.equal(new Set(done.map(r => r.dispatch_id)).size, 9);
+  assert.equal(getDispatchQueueDepth(), 0);
+  assert.deepEqual(ratePosts.filter(r => r.status === 200).map(r => r.key), [...originals.map(r => r.fields.idempotencyKey), queuedLate.record.fields.idempotencyKey]);
+  assert.equal(ratePosts.filter(r => r.status === 429).length, 1);
+  // Retry-After HTTP-date, malformed/absent fallback, and ignoring a shorter
+  // concurrently observed cooldown. Clock is exact to whole seconds here.
+  const cooldownKey = queueKey + '-rate-limit-until';
+  store.delete(cooldownKey);
+  fakeNow = Math.floor(fakeNow / 1000) * 1000;
+  const later = new Date(fakeNow + 120_000).toUTCString();
+  await deferDispatchQueueForRateLimit(new Response('', { status: 429, headers: { 'Retry-After': later } }));
+  assert.equal(Number(store.get(cooldownKey)), fakeNow + 120_000);
+  await deferDispatchQueueForRateLimit(new Response('', { status: 429, headers: { 'Retry-After': '1' } }));
+  assert.equal(Number(store.get(cooldownKey)), fakeNow + 120_000);
+  for (const retryAfter of [undefined, 'not-a-date']) {
+    store.delete(cooldownKey);
+    await deferDispatchQueueForRateLimit(new Response('', { status: 429, headers: retryAfter ? { 'Retry-After': retryAfter } : {} }));
+    assert.equal(Number(store.get(cooldownKey)), fakeNow + 60_000);
+  }
+  store.delete(cooldownKey);
+} finally {
+  Date.now = originalNow;
+  resetCanonicalStore();
+  for (const [key, value] of Object.entries(oldEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
 
 globalThis.fetch = originalFetch;
 console.log('dispatch offline queue tests passed');
