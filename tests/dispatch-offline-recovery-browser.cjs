@@ -1,6 +1,8 @@
 // Isolated production build; all dispatch POSTs mocked, all external requests blocked.
 // Run with NODE_PATH pointing at Playwright and AH_TEST_ORIGIN=http://127.0.0.1:port.
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- standalone CommonJS browser harness
 const assert = require('node:assert/strict');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- resolve externally installed Playwright via NODE_PATH
 const { chromium } = require('playwright');
 const origin=process.env.AH_TEST_ORIGIN||'http://127.0.0.1:3298';
 assert.match(origin,/^http:\/\/127\.0\.0\.1:[0-9]+$/);
