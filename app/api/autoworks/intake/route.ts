@@ -117,7 +117,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Missing required autoworks intake fields.' }, { status: 400 });
   }
 
+  if (input.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Reserved promotion source.' }, { status: 403 });
   const writes = buildAutoworksIntakeRecords(input);
+  const existingJob = await getCanonicalStore().getRecord('jobs', writes.find(w => w.table === 'jobs')!.id);
+  if (existingJob?.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Protected promoted work order.' }, { status: 403 });
   const writeResult = await getCanonicalStore().executeWrites(writes);
   if (!writeResult.ok) {
     return NextResponse.json({ ok: false, error: 'Canonical write failed.', failed: writeResult.failed }, { status: 500 });
@@ -165,7 +168,7 @@ export async function GET(request: Request) {
 
   if (jobId) {
     const record = await store.getRecord('jobs', jobId);
-    if (!record) return NextResponse.json({ ok: false, error: 'Job not found.' }, { status: 404 });
+    if (!record || record.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Job not found.' }, { status: 404 });
     const matches = await matchTechniciansForAutoworksJob(jobId);
     return NextResponse.json({ ok: true, record, matches });
   }

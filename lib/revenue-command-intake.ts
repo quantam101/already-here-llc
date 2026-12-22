@@ -19,6 +19,8 @@ export interface RevenueIntakeInput {
   location?: string;
   serviceType?: string;
   ticketNumber?: string;
+  requestedDate?: string;
+  requestedTime?: string;
   requestedWindow?: string;
   estimatedValueCents?: number;
   submittedAt?: string;

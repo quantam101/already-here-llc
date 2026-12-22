@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useRef, useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { BrandMark } from '@/components/BrandMark';
 import { siteConfig } from '@/lib/site';
 
@@ -22,6 +22,8 @@ const navGroups = [
     items: [
       { href: '/who-we-serve', label: 'Businesses & IT Teams' },
       { href: '/industries', label: 'Industries' },
+      { href: '/partner-with-us', label: 'MSPs & Integrators' },
+      { href: '/technician-network', label: 'Join Technician Network' },
       { href: '/government-contracting', label: 'Government & Primes' },
       { href: '/rollout-support', label: 'Multi-Site Projects' },
     ],
@@ -67,23 +69,14 @@ function pathFor(href: string) {
 
 function DropdownGroup({ group, pathname }: { group: typeof navGroups[number]; pathname: string }) {
   const [open, setOpen] = useState(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActive = group.items.some((item) => pathname === pathFor(item.href));
 
-  const handleMouseEnter = () => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    setOpen(true);
-  };
-
-  const handleMouseLeave = () => {
-    timeoutRef.current = setTimeout(() => setOpen(false), 120);
-  };
-
   return (
-    <div className="relative" onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
+    <div className="relative" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape') { setOpen(false); event.currentTarget.querySelector('button')?.focus(); } }}>
       <button
         type="button"
         aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
         className={`link-ring inline-flex items-center gap-1 rounded-full px-3 py-2 text-sm font-semibold transition ${
           isActive ? 'nav-pill-active' : 'text-white hover:bg-white/10'
         }`}
@@ -125,7 +118,7 @@ export function Header() {
   return (
     <header className="sticky top-0 z-50 border-b border-white/10 bg-[#071B34]">
       <div className="container-shell flex items-center justify-between gap-4 py-4">
-        <Link href="/" className="link-ring flex min-w-0 items-center rounded-2xl" aria-label="Already Here LLC home">
+        <Link href="/" className="link-ring flex min-w-0 items-center rounded-2xl">
           <BrandMark className="min-w-0" tagline="MANAGED IT + FIELD OPERATIONS" textColorClassName="text-white" />
         </Link>
 
@@ -150,14 +143,14 @@ export function Header() {
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
           aria-controls="mobile-nav"
-          aria-label="Toggle navigation"
+          aria-label={open ? "Close menu" : "Menu"}
         >
           <span className="text-sm font-semibold" aria-hidden="true">{open ? 'Close' : 'Menu'}</span>
         </button>
       </div>
 
       {open && (
-        <div id="mobile-nav" className="border-t border-white/10 bg-[#071B34] xl:hidden">
+        <div id="mobile-nav" className="max-h-[calc(100dvh-6rem)] overflow-y-auto border-t border-white/10 bg-[#071B34] xl:hidden">
           <div className="container-shell flex flex-col gap-5 py-5">
             {mobileNavGroups.map((group) => (
               <div key={group.heading}>

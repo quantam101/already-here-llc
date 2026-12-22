@@ -21,6 +21,8 @@ const FIELD_LIMITS: Record<keyof RevenueIntakeInput, number> = {
   location: 160,
   serviceType: 120,
   ticketNumber: 80,
+  requestedDate: 10,
+  requestedTime: 5,
   requestedWindow: 120,
   estimatedValueCents: 12,
   submittedAt: 30,
