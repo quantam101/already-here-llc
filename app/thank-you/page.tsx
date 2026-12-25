@@ -16,15 +16,15 @@ export default async function ThankYouPage({ searchParams }: Props) {
   const paymentSucceeded = getParam(params, 'payment') === 'success';
 
   const fieldOpsDownloads = download === 'field-ops' ? [
-    { label: 'Work order template (CSV)', href: '/templates/field-operations/work-order-template.csv' },
-    { label: 'Technician intake template (CSV)', href: '/templates/field-operations/technician-intake-template.csv' },
-    { label: 'Asset register template (CSV)', href: '/templates/field-operations/asset-register-template.csv' },
-    { label: 'Closeout checklist (Markdown)', href: '/templates/field-operations/closeout-checklist.md' },
-    { label: 'Quote-to-cash checklist (Markdown)', href: '/templates/field-operations/quote-to-cash-checklist.md' }
+    { label: 'Field service work order', slug: 'work-order-template', source: 'csv' },
+    { label: 'Technician intake & qualification', slug: 'technician-intake-template', source: 'csv' },
+    { label: 'Equipment & asset record', slug: 'asset-register-template', source: 'csv' },
+    { label: 'Field service closeout', slug: 'closeout-checklist', source: 'md' },
+    { label: 'Contractor quote-to-cash checklist', slug: 'quote-to-cash-checklist', source: 'md' }
   ] : null;
 
   const heading = fieldOpsDownloads
-    ? 'Purchase complete.'
+    ? 'Your field operations templates.'
     : offer === 'field-operations-workflow-review' || offer === 'equipment-lifecycle-assessment'
       ? 'Scope received.'
       : paymentSucceeded
@@ -32,12 +32,12 @@ export default async function ThankYouPage({ searchParams }: Props) {
         : 'Submission received.';
 
   const body = fieldOpsDownloads
-    ? 'Your Field Operations Template Library is ready to download. Files are vendor-neutral CSV and Markdown templates you can import into any spreadsheet, CRM, or documentation system.'
+    ? 'Open each ready-to-use form, replace the company logo and details, enter your record, and save an editable copy or print a PDF. Raw import files are still available. Your Stripe receipt, not this download link, confirms any purchase.'
     : paymentSucceeded && !offer
       ? 'Thank you. Your payment went through, and Stripe will email your receipt. Already Here LLC will follow up to confirm scheduling and next steps.'
       : 'The dispatch request has been submitted. If the coverage fit and schedule alignment are workable, the next step is dispatch confirmation.';
 
-  const eyebrow = fieldOpsDownloads ? 'Order confirmed' : paymentSucceeded && !offer ? 'Payment confirmed' : 'Submission received';
+  const eyebrow = fieldOpsDownloads ? 'Template library' : paymentSucceeded && !offer ? 'Payment confirmed' : 'Submission received';
 
   return (
     <div className="container-shell py-20 lg:py-28">
@@ -49,13 +49,15 @@ export default async function ThankYouPage({ searchParams }: Props) {
         {fieldOpsDownloads ? (
           <div className="mt-8 text-left">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Downloads</h2>
-            <ul className="mt-3 grid gap-2">
+            <ul className="mt-3 grid gap-3">
               {fieldOpsDownloads.map((item) => (
-                <li key={item.href}>
-                  <a href={item.href} download className="link-ring flex items-center justify-between rounded-2xl border border-borderBrand bg-white px-4 py-3 text-sm font-medium text-navy transition hover:border-action hover:text-action">
-                    <span>{item.label}</span>
-                    <span className="text-action">Download</span>
-                  </a>
+                <li key={item.slug} className="rounded-2xl border border-borderBrand bg-white px-4 py-3">
+                  <p className="text-sm font-semibold text-navy">{item.label}</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                    <a href={`/templates/field-operations/${item.slug}.html`} className="link-ring font-semibold text-action hover:underline">Open editable form</a>
+                    <a href={`/templates/field-operations/${item.slug}.html`} download className="link-ring text-navy hover:underline">Download template</a>
+                    <a href={`/templates/field-operations/${item.slug}.${item.source}`} download className="link-ring text-navy hover:underline">Raw {item.source === 'csv' ? 'CSV' : 'Markdown'}</a>
+                  </div>
                 </li>
               ))}
             </ul>

@@ -5,7 +5,7 @@ import { siteConfig } from '@/lib/site';
 export const metadata: Metadata = {
   alternates: { canonical: '/field-operations-template-library' },
   title: 'Field Operations Template Library',
-  description: 'Vendor-neutral CSV and Markdown templates for work orders, technician intake, asset registers, closeout checklists, and quote-to-cash workflows. Own your operating process regardless of the software stack.'
+  description: 'Professional editable field operations forms with customizable company logo and details, print/PDF, and vendor-neutral CSV and Markdown import files.'
 };
 
 const baseUrl = siteConfig.url.replace(/\/$/, '');
@@ -48,11 +48,11 @@ const schema = {
 };
 
 const files = [
-  { label: 'Work order template', file: 'work-order-template.csv' },
-  { label: 'Technician intake template', file: 'technician-intake-template.csv' },
-  { label: 'Asset register template', file: 'asset-register-template.csv' },
-  { label: 'Closeout checklist', file: 'closeout-checklist.md' },
-  { label: 'Quote-to-cash checklist', file: 'quote-to-cash-checklist.md' }
+  { label: 'Field service work order', slug: 'work-order-template', source: 'csv', description: 'Customer, scope, scheduling and technician assignment.' },
+  { label: 'Technician intake & qualification', slug: 'technician-intake-template', source: 'csv', description: 'Skills, credentials, tools, availability and rates.' },
+  { label: 'Equipment & asset record', slug: 'asset-register-template', source: 'csv', description: 'Serials, ownership, location and maintenance dates.' },
+  { label: 'Field service closeout', slug: 'closeout-checklist', source: 'md', description: 'Evidence, QA, customer approval, closeout and billing.' },
+  { label: 'Contractor quote-to-cash checklist', slug: 'quote-to-cash-checklist', source: 'md', description: 'Track lead, quote, delivery, invoice and payment.' }
 ];
 
 const tiers = [
@@ -95,7 +95,7 @@ export default function FieldOperationsTemplateLibraryPage() {
           <p className="eyebrow">Owned Digital Product</p>
           <h1 className="mt-5 max-w-4xl text-4xl font-semibold tracking-tight text-navy sm:text-5xl">Field Operations Template Library</h1>
           <p className="mt-6 max-w-3xl text-lg leading-8 text-slate-600">
-            Vendor-neutral CSV and Markdown templates you own. Import them into any spreadsheet, CRM, Notion, Airtable, or custom system. The process stays yours even when the software changes.
+            Complete, professional forms ready for your logo, company details and job information. Fill them in your browser, save an editable offline copy, or print a finished PDF. Original CSV and Markdown files remain available for importing into your existing tools.
           </p>
         </div>
       </section>
@@ -104,16 +104,21 @@ export default function FieldOperationsTemplateLibraryPage() {
         <div className="grid gap-12 lg:grid-cols-2">
           <div className="card p-8 sm:p-10">
             <h2 className="section-title text-navy">What is included</h2>
-            <ul className="mt-6 grid gap-3">
+            <ul className="mt-6 grid gap-4">
               {files.map((item) => (
-                <li key={item.file} className="flex items-start gap-3 text-sm text-slate-700">
-                  <span className="mt-1 inline-block h-2 w-2 rounded-full bg-action" />
-                  <span>{item.label} — <a href={`/templates/field-operations/${item.file}`} download className="text-action hover:underline">preview download</a></span>
+                <li key={item.slug} className="rounded-2xl border border-borderBrand p-4">
+                  <p className="font-semibold text-navy">{item.label}</p>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">{item.description}</p>
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold">
+                    <a href={`/templates/field-operations/${item.slug}.html`} className="link-ring rounded-lg bg-action px-3 py-2 text-white hover:opacity-90">Open editable form</a>
+                    <a href={`/templates/field-operations/${item.slug}.html`} download className="link-ring rounded-lg border border-borderBrand px-3 py-2 text-navy hover:text-action">Download template</a>
+                    <a href={`/templates/field-operations/${item.slug}.${item.source}`} download className="link-ring rounded-lg px-3 py-2 text-action hover:underline">Raw {item.source === 'csv' ? 'CSV' : 'Markdown'} import</a>
+                  </div>
                 </li>
               ))}
             </ul>
             <p className="mt-6 text-sm leading-6 text-slate-600">
-              Preview files are ungated samples. Paid tiers include a license to use all templates commercially across your organization and optional implementation support.
+              Preview the editable forms at no charge. Change the logo and company details, enter your information, then save locally or print. Entries are not submitted to Already Here LLC. Paid tiers retain their existing license and support terms.
             </p>
           </div>
 
@@ -122,8 +127,8 @@ export default function FieldOperationsTemplateLibraryPage() {
             <ol className="mt-6 grid list-decimal gap-3 pl-5 text-sm text-slate-700">
               <li>Select the tier that matches your team size and support needs.</li>
               <li>Complete checkout. You will be redirected to a download page.</li>
-              <li>Download the CSV and Markdown files immediately.</li>
-              <li>Import into your existing tools or use as-is.</li>
+              <li>Open a complete form, replace the logo and company information, and fill in the job details.</li>
+              <li>Save an editable offline copy or print a PDF. Use the raw files for import into your existing tools.</li>
             </ol>
           </div>
         </div>
