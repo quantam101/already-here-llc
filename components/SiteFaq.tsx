@@ -52,7 +52,7 @@ export function SiteFaq() {
         suppressHydrationWarning
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
       />
-      <div className="container-shell py-16 lg:py-24">
+      <div className="container-shell py-10 sm:py-14">
         <span className="eyebrow">Frequently asked questions</span>
         <h2 id="faq-heading" className="section-title mt-5">
           Managed IT and MSP questions
@@ -60,12 +60,12 @@ export function SiteFaq() {
         <p className="section-copy">
           Direct answers for organizations evaluating Already Here LLC for managed IT, co-managed support, projects, and onsite technical services.
         </p>
-        <div className="mt-10 grid gap-5 md:grid-cols-2">
+        <div className="mt-6 grid gap-3 md:grid-cols-2">
           {faqs.map(({ question, answer }) => (
-            <article key={question} className="card p-6">
-              <h3 className="text-lg font-semibold text-navy">{question}</h3>
+            <details key={question} className="card p-4">
+              <summary className="link-ring cursor-pointer text-base font-semibold text-navy">{question}</summary>
               <p className="mt-3 text-sm leading-7 text-slate-600">{answer}</p>
-            </article>
+            </details>
           ))}
         </div>
       </div>

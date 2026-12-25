@@ -99,6 +99,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Work order or assignment not found.' }, { status: 404 });
   }
 
+  if (workOrder.source === 'website_dispatch_promotion') return NextResponse.json({ ok: false, error: 'Promoted work orders require the approved private closeout workflow.' }, { status: 403 });
+
   const writes = buildCloseoutRecords(input);
   const writeResult = await store.executeWrites(writes);
   if (!writeResult.ok) {

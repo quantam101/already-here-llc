@@ -1,37 +1,22 @@
 'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useState } from 'react';
+import { siteConfig } from '@/lib/site';
 
 export function FloatingRevenueCtas() {
+  const pathname = usePathname();
   const [dismissed, setDismissed] = useState(false);
-
-  if (dismissed) return null;
+  // Only marketing landing routes, never intake/admin/portal/confirmation screens.
+  // The fixed mobile actions are compact; desktop navigation already contains the CTA.
+  if (dismissed || !pathname || !['/', '/services', '/who-we-serve', '/coverage', '/project-gallery', '/capability-statement', '/industries'].includes(pathname)) return null;
 
   return (
-    <div className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-3xl rounded-3xl border border-white/15 bg-[#071B34]/95 p-3 shadow-2xl backdrop-blur md:bottom-5 md:p-4">
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={() => setDismissed(true)}
-        className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-white/50 hover:bg-white/10 hover:text-white"
-      >
-        <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" aria-hidden="true">
-          <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </button>
-      <div className="grid gap-2 md:grid-cols-[1.15fr_0.85fr_0.85fr] md:items-center">
-        <div className="hidden text-sm leading-6 text-white/85 md:block">
-          <span className="font-semibold text-white">Need managed IT support or onsite technical help?</span>{' '}
-          Start with one intake for recurring IT, remote support, projects, or field service.
-        </div>
-        <Link href="/dispatch" className="link-ring inline-flex items-center justify-center rounded-2xl bg-[#1B66FF] px-4 py-3 text-center text-sm font-semibold text-white hover:bg-white hover:text-[#071B34]">
-          Request IT Support
-        </Link>
-        <Link href="/emergency-dispatch" className="link-ring inline-flex items-center justify-center rounded-2xl border border-white/35 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-white/10">
-          Same-Day Onsite Help
-        </Link>
-      </div>
+    <div data-testid="mobile-quick-actions" className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-white/20 bg-[#071B34] px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg md:hidden">
+      <a href={siteConfig.phoneHref} className="link-ring flex min-h-11 flex-1 items-center justify-center rounded-xl border border-white/35 px-3 py-2 text-sm font-semibold text-white">Call</a>
+      <Link href="/dispatch" className="link-ring flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#1B66FF] px-3 py-2 text-sm font-semibold text-white">Request quote</Link>
+      <button type="button" aria-label="Dismiss quick actions" onClick={() => setDismissed(true)} className="link-ring min-h-11 min-w-11 rounded-xl text-white">×</button>
     </div>
   );
 }

@@ -452,3 +452,5 @@ export async function findMatches(state?: string, category?: string, assetType?:
   matches.sort((a, b) => b.score - a.score);
   return matches;
 }
+
+export const GINC_SAMPLE_IDS = [...GINC_SAMPLE_ID_SET];

@@ -116,6 +116,13 @@ function validateFormData(formData: FormData): string | null {
     if (asCleanString(formData, field).length > maxLength) return `${field} is too long.`;
   }
 
+  const requestedDate = asCleanString(formData, 'requestedDate');
+  const requestedTime = asCleanString(formData, 'requestedTime');
+  if (requestedDate && (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(requestedDate) || !Number.isFinite(Date.parse(requestedDate)) || new Date(requestedDate).toISOString().slice(0, 10) !== requestedDate)) {
+    return 'Invalid requested date.';
+  }
+  if (requestedTime && !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(requestedTime)) return 'Invalid requested time.';
+
   const email = asCleanString(formData, 'email');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Invalid email address.';
 
@@ -188,7 +195,9 @@ function buildRevenueSpineProof(dispatchId: string, formData: FormData, dedupeKe
     location: [siteCity, asCleanString(formData, 'siteZip')].filter(Boolean).join(' '),
     serviceType,
     ticketNumber: asCleanString(formData, 'ticketNumber'),
-    requestedWindow: getScheduleSummary(formData),
+    requestedDate: asCleanString(formData, 'requestedDate') || undefined,
+    requestedTime: asCleanString(formData, 'requestedTime') || undefined,
+    requestedWindow: asCleanString(formData, 'requestedWindow') || undefined,
     estimatedValueCents: asCleanString(formData, 'message').includes('$500') ? 50000 : 0
   }, dedupeKey);
 }
@@ -403,7 +412,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: 'Dispatch protection is temporarily unavailable.' }, { status: 503 });
   }
   try {
-    if (await isRateLimited(clientKey)) return NextResponse.json({ message: 'Too many submissions. Try again later.' }, { status: 429 });
+    if (await isRateLimited(clientKey)) return NextResponse.json({ message: 'Too many submissions. Try again later.' }, { status: 429, headers: { 'Retry-After': String(rateLimitWindowMs / 1000) } });
   } catch {
     return NextResponse.json({ message: 'Dispatch protection is temporarily unavailable.' }, { status: 503 });
   }
@@ -432,7 +441,7 @@ export async function POST(request: Request) {
   const deduplicatedResponse = (prior: Record<string, unknown> | undefined) => NextResponse.json({
     ok: true,
     deduplicated: true,
-    dispatchId: typeof prior?.dispatch_id === 'string' ? prior.dispatch_id : undefined,
+    dispatchId: typeof prior?.dispatch_id === 'string' ? prior.dispatch_id : dispatchId,
     message: 'Submission already received.'
   });
   let idempotencyClaimed = false;
@@ -458,6 +467,12 @@ export async function POST(request: Request) {
   }
 
   const settleIdempotencyKey = async (record: Record<string, unknown>) => {
+    // Bind the durable submission receipt to the exact canonical intake chain, not a caller-controlled title.
+    const leadId = revenueSpine.databaseReadyWrites.find(write => write.table === 'leads')?.id;
+    const opportunityId = revenueSpine.databaseReadyWrites.find(write => write.table === 'opportunities')?.id;
+    const canonicalDispatchId = revenueSpine.databaseReadyWrites.find(write => write.table === 'dispatches')?.id;
+    const boundRecord = { ...record, source: 'dispatch', lead_id: leadId ?? null, opportunity_id: opportunityId ?? null, canonical_dispatch_id: canonicalDispatchId ?? null };
+
     // A terminal write that fails leaves the key in 'processing', so a replay
     // would reclaim it after the lease and deliver again — retry before giving up.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -465,7 +480,7 @@ export async function POST(request: Request) {
         table: idempotencyTable,
         id: idempotencyKey,
         action: 'upsert',
-        record
+        record: boundRecord
       }]).catch(() => null);
       if (result?.ok) return;
       await new Promise((resolve) => setTimeout(resolve, 300));

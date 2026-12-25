@@ -579,7 +579,12 @@ class RemoteCanonicalStore implements CanonicalStore {
   }
 
   async getRecord(table: string, id: string): Promise<Record<string, unknown> | undefined> {
-    return this.get<Record<string, unknown> | undefined>(`/read/${encodeURIComponent(table)}/${encodeURIComponent(id)}`);
+    const path = `/read/${encodeURIComponent(table)}/${encodeURIComponent(id)}`;
+    const res = await fetch(`${this.baseUrl}${path}`, { headers: this.headers() });
+    // OCI exact record reads use HTTP 404 for absence, not a backend failure.
+    if (res.status === 404) return undefined;
+    if (!res.ok) throw new Error(`Remote canonical store GET ${path} failed: ${res.status} ${await res.text().catch(() => 'unknown error')}`);
+    return await res.json() as Record<string, unknown>;
   }
 
   async queryTable(table: string, limit = 1000): Promise<Record<string, unknown>[]> {
@@ -673,16 +678,22 @@ export class UpstashCanonicalStore implements CanonicalStore {
     const key = this.recordKey(table, id);
     const script = `
       local status = redis.call('HGET', KEYS[1], 'status')
+      local fingerprint = ARGV[9]
+      if fingerprint ~= '' and status then
+        local prior = redis.call('HGET', KEYS[1], 'promotion_fingerprint')
+        if not prior or prior ~= fingerprint then return 'in_progress' end
+      end
       if status == '"done"' then return 'done' end
       local last = redis.call('HGET', KEYS[1], 'claimed_at_ms')
       if status == '"processing"' and last and (tonumber(ARGV[1]) - tonumber(last)) <= tonumber(ARGV[2]) then return 'in_progress' end
       local attempts = redis.call('HGET', KEYS[1], 'attempts')
       redis.call('HSET', KEYS[1], 'status', '"processing"', 'claimed_at_ms', ARGV[1], 'attempts', tostring((tonumber(attempts) or 0) + 1), 'id', ARGV[3], '_table', ARGV[4], 'created_at', ARGV[5], 'source', ARGV[6])
+      if fingerprint ~= '' then redis.call('HSET', KEYS[1], 'promotion_fingerprint', fingerprint) end
       redis.call('ZADD', KEYS[2], 'NX', ARGV[1], ARGV[7])
       redis.call('ZADD', KEYS[3], 'NX', ARGV[1], ARGV[8] .. ':' .. ARGV[7])
       return 'claimed'
     `;
-    return await redis.eval(script, [key, this.tableKey(table), this.allKey()], [now, opts.leaseMs, JSON.stringify(id), JSON.stringify(table), JSON.stringify(record.created_at ?? isoNow()), JSON.stringify(record.source ?? table), id, table]) as 'claimed' | 'done' | 'in_progress';
+    return await redis.eval(script, [key, this.tableKey(table), this.allKey()], [now, opts.leaseMs, JSON.stringify(id), JSON.stringify(table), JSON.stringify(record.created_at ?? isoNow()), JSON.stringify(record.source ?? table), id, table, typeof record.promotion_fingerprint === 'string' ? JSON.stringify(record.promotion_fingerprint) : '']) as 'claimed' | 'done' | 'in_progress';
   }
 
   private recordKey(table: string, id: string): string {
@@ -870,6 +881,11 @@ export function getCanonicalStore(): CanonicalStore {
   }
   sharedStore = new MemoryCanonicalStore();
   return sharedStore;
+}
+
+/** Check the actual selected store, not only configuration (SQLite may fall back to memory). */
+export function isCanonicalStoreInstanceDurable(store: CanonicalStore): boolean {
+  return store instanceof SqliteCanonicalStore || store instanceof UpstashCanonicalStore || store instanceof RemoteCanonicalStore;
 }
 
 export function resetCanonicalStore(): void {
