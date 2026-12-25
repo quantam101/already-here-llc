@@ -17,3 +17,13 @@ For the service website, qualify channels by Phoenix-area commercial buyer inten
 Use the [distribution shortlist tool](https://github.com/quantam101/unified-publisher-operator/blob/main/tools/distribution/shortlist.py) with the [destination catalog](https://github.com/alvinunreal/awesome-submitlist/blob/main/data/destinations.json) to find channels serving that audience. Verify each candidate on the publisher’s own site for eligibility, costs, submission rules and permitted links. For downloadable Mac or Windows products, [GetApps](https://getapps.cafe/about) is a potential curated channel. Record developer acceptance, licensing and payout terms as unknown until confirmed in writing.
 
 Prepare channel-specific copy with one supported benefit, its evidence, the canonical landing page and one action. Record the channel, campaign, status, referral visits, conversions, cost and attributable revenue in the existing marketing tracker when available. Distinguish a prepared draft, an actual submission, an accepted listing and a paid conversion. Keep submission and spend within the owner's existing authorization.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

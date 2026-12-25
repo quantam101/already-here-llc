@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server.js';
 import { formatSmsPayload } from '@/lib/sms';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const runtime = 'nodejs';
 
@@ -22,6 +23,9 @@ function clientKey(request: Request): string {
 
 export async function POST(request: Request) {
   if (limited(clientKey(request))) return NextResponse.json({ message: 'Too many submissions. Try again shortly.' }, { status: 429 });
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ message: 'Unauthorized.' }, { status: 401 });
+  }
 
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;

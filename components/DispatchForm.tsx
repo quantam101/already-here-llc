@@ -155,13 +155,15 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
 
+    let serverMessage: string | null = null;
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
       if (!confirmsDispatchReceipt(response, payload, key)) {
-        throw new Error(payload?.message || 'The server did not confirm this dispatch.');
+        serverMessage = payload?.message || 'The server did not confirm this dispatch.';
+        throw new Error(serverMessage);
       }
       trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
@@ -177,9 +179,12 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       const queued = result.status === 'saved' ? result.record : null;
       const queueDepth = getDispatchQueueDepth();
       setQueueStats(getDispatchQueueStats());
+      const failureReason = serverMessage
+        ? `The server responded but did not confirm delivery: ${serverMessage.replace(/[.!\s]+$/, '')}.`
+        : 'Dispatch could not reach the server.';
       setState({
         error: queued
-          ? `Dispatch could not reach the server, so it was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
+          ? `${failureReason} It was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
           : result.status === 'full'
             ? 'The offline queue is full. This request was not saved. Existing requests were kept. Keep this form open and try again after reconnecting.'
             : result.status === 'attachment-required'

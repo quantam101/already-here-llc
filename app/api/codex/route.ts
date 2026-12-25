@@ -1,18 +1,7 @@
 import { NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { queryCatchCorrectEvents, queryCodexEvents, recordCatchCorrectEvent, recordCodexEvent } from '@/lib/codex';
-
-const INTERNAL_API_KEY = process.env.AHFOS_INTERNAL_API_KEY;
-
-function isValidKey(provided: string | null): boolean {
-  if (!INTERNAL_API_KEY) return true;
-  if (!provided) return false;
-  const expected = Buffer.from(INTERNAL_API_KEY);
-  const actual = Buffer.from(provided);
-  if (expected.length !== actual.length) return false;
-  return timingSafeEqual(expected, actual);
-}
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 const codexSchema = z.object({
   source: z.string().min(1).max(200),
@@ -38,6 +27,9 @@ const postSchema = z.discriminatedUnion('type', [
 ]);
 
 export async function GET(request: Request) {
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   const { searchParams } = new URL(request.url);
   const limit = Math.min(parseInt(searchParams.get('limit') ?? '100', 10) || 100, 1000);
   const [codexEvents, catchCorrectEvents] = await Promise.all([
@@ -52,8 +44,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const provided = request.headers.get('x-internal-api-key');
-  if (!isValidKey(provided)) {
+  if (!isOperatorAuthorized(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

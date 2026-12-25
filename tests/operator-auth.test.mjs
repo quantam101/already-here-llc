@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+
+process.env.AHFOS_INTERNAL_API_KEY = 'operator-test-internal-key';
+process.env.GINC_ADMIN_KEY = 'operator-test-admin-key';
+process.env.OPS_PORTAL_PASSWORD = 'operator-test-password';
+process.env.OPS_PORTAL_USER = 'ops';
+
+const {
+  extractInternalApiKey,
+  isInternalAuthorized,
+  isOperatorAuthorized
+} = await import('../lib/internal-auth.ts');
+
+const basic = `Basic ${Buffer.from('ops:operator-test-password').toString('base64')}`;
+
+for (const [headerName, value] of [
+  ['x-api-key', 'operator-test-internal-key'],
+  ['x-internal-api-key', 'operator-test-internal-key'],
+  ['authorization', 'Bearer operator-test-internal-key']
+]) {
+  const request = new Request('http://localhost/operator', { headers: { [headerName]: value } });
+  assert.equal(extractInternalApiKey(request.headers), 'operator-test-internal-key');
+  assert.equal(isInternalAuthorized(request), true);
+  assert.equal(isOperatorAuthorized(request), true);
+}
+
+assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', { headers: { authorization: basic } })), true);
+assert.equal(isOperatorAuthorized(new Request('http://localhost/operator')), false);
+assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', { headers: { authorization: 'Bearer wrong' } })), false);
+
+const { POST: smsPost } = await import('../app/api/sms/route.ts');
+const smsPayload = JSON.stringify({ to: '6025550100', body: 'operator auth test' });
+const anonymousSms = await smsPost(new Request('http://localhost/api/sms', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: smsPayload
+}));
+assert.equal(anonymousSms.status, 401);
+const operatorSms = await smsPost(new Request('http://localhost/api/sms', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-api-key': 'operator-test-internal-key' },
+  body: smsPayload
+}));
+assert.equal(operatorSms.status, 503, 'authorized SMS reaches provider configuration check');
+
+const { POST: technicianMatchPost } = await import('../app/api/technician-match/route.ts');
+const anonymousMatch = await technicianMatchPost(new Request('http://localhost/api/technician-match', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ state: 'AZ' })
+}));
+assert.equal(anonymousMatch.status, 401);
+const operatorMatch = await technicianMatchPost(new Request('http://localhost/api/technician-match', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-api-key': 'operator-test-internal-key' },
+  body: JSON.stringify({})
+}));
+assert.equal(operatorMatch.status, 400, 'authorized technician match reaches input validation');
+
+console.log('operator authorization tests passed');

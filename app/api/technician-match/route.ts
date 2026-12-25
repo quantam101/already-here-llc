@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCanonicalStore } from '@/lib/canonical-store';
 import { matchTechnicians, type TechnicianProfile, type WorkOrderRequirement } from '@/lib/technician';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 const rateLimit = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -59,6 +60,9 @@ function requirementsFromBody(body: Record<string, unknown>): WorkOrderRequireme
 export async function POST(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded. Try again later.' }, { status: 429 });
+  }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
   const rawBody = await request.json().catch(() => ({})) as Record<string, unknown>;

@@ -76,6 +76,10 @@ def _is_placeholder_or_safe_reference(value: str) -> bool:
     return False
 
 
+def _is_identifier_reference(value: str) -> bool:
+    return re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*", value) is not None
+
+
 def _pattern_match(text: str, pattern: re.Pattern[str]) -> bool:
     match = pattern.search(text)
     if not match:
@@ -85,6 +89,13 @@ def _pattern_match(text: str, pattern: re.Pattern[str]) -> bool:
     if match.groups():
         value = match.group(1) or ""
         if _is_placeholder_or_safe_reference(value):
+            return False
+        # In JavaScript/Python an unquoted identifier is a reference, not a
+        # hard-coded literal. The literal assignment itself remains scannable.
+        assignment = match.group(0)
+        value_start = assignment.rfind(value)
+        value_prefix = assignment[value_start - 1] if value_start > 0 else ""
+        if value_prefix not in ("'", '"') and _is_identifier_reference(value):
             return False
     return True
 

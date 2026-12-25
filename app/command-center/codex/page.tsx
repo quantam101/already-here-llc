@@ -31,15 +31,26 @@ export default function CodexControlPlane() {
   const [status, setStatus] = useState('');
 
   const fetchData = async () => {
-    const res = await fetch('/api/codex');
+    const headers: Record<string, string> = {};
+    if (apiKey) headers['x-internal-api-key'] = apiKey;
+    const res = await fetch('/api/codex', { headers, cache: 'no-store' });
+    if (!res.ok) {
+      setStatus(res.status === 401 ? 'Operator authorization required' : 'Unable to load codex events');
+      return;
+    }
     const data = await res.json();
-    setCodex(data.codexEvents || []);
-    setCatchCorrect(data.catchCorrectEvents || []);
+    const codexEvents = data.codexEvents || [];
+    const catchCorrectEvents = data.catchCorrectEvents || [];
+    setCodex(codexEvents);
+    setCatchCorrect(catchCorrectEvents);
+    setStatus(`Loaded ${codexEvents.length} changelog events and ${catchCorrectEvents.length} catch/correct events.`);
   };
 
   useEffect(() => {
+    // Initial load intentionally happens before the optional automation key is entered.
     const timer = setTimeout(() => fetchData(), 0);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const postEvent = async (body: Record<string, unknown>) => {
@@ -94,9 +105,10 @@ export default function CodexControlPlane() {
           type="password"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
-          placeholder="x-internal-api-key (required if AHFOS_INTERNAL_API_KEY is set)"
+          placeholder="x-internal-api-key for API automation access"
           className="w-full p-2 rounded bg-slate-800 border border-slate-700"
         />
+        <button type="button" onClick={fetchData} className="mt-3 px-4 py-2 bg-slate-700 rounded font-semibold">Load events</button>
         {status && <p className="text-sm text-amber-400 mt-2">{status}</p>}
       </section>
 

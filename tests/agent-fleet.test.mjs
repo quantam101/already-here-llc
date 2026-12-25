@@ -12,8 +12,12 @@ import {
   verifyAgentFleet
 } from '../lib/agent-fleet.ts';
 
-function request(path) {
-  return new Request(`http://localhost${path}`);
+process.env.AHFOS_INTERNAL_API_KEY = 'agent-fleet-test-key';
+
+function request(path, authenticated = true) {
+  return new Request(`http://localhost${path}`, authenticated ? {
+    headers: { 'x-api-key': 'agent-fleet-test-key' }
+  } : undefined);
 }
 
 {
@@ -83,6 +87,9 @@ function request(path) {
 }
 
 {
+  const unauthorized = await fleetGet(request('/api/agent-fleet', false));
+  assert.equal(unauthorized.status, 401);
+
   const response = await fleetGet(request('/api/agent-fleet'));
   const body = await response.json();
   assert.equal(response.status, 200);
