@@ -5,7 +5,7 @@ import { siteConfig } from '@/lib/site';
 export const metadata: Metadata = {
   alternates: { canonical: '/field-operations-template-library' },
   title: 'Field Operations Template Library',
-  description: 'Professional editable field operations forms with customizable company logo and details, print/PDF, and vendor-neutral CSV and Markdown import files.'
+  description: 'Professional editable field operations forms with customizable company logo, contact details and themes, print/PDF, and vendor-neutral CSV and Markdown import files.'
 };
 
 const baseUrl = siteConfig.url.replace(/\/$/, '');
@@ -95,7 +95,7 @@ export default function FieldOperationsTemplateLibraryPage() {
           <p className="eyebrow">Owned Digital Product</p>
           <h1 className="mt-5 max-w-4xl text-4xl font-semibold tracking-tight text-navy sm:text-5xl">Field Operations Template Library</h1>
           <p className="mt-6 max-w-3xl text-lg leading-8 text-slate-600">
-            Complete, professional forms ready for your logo, company details and job information. Fill them in your browser, save an editable offline copy, or print a finished PDF. Original CSV and Markdown files remain available for importing into your existing tools.
+            Complete, professional forms ready for your logo, company details, colors and job information. Fill them in your browser, save an editable offline copy, or print a finished PDF. Original CSV and Markdown files remain available for importing into your existing tools.
           </p>
         </div>
       </section>
@@ -118,7 +118,7 @@ export default function FieldOperationsTemplateLibraryPage() {
               ))}
             </ul>
             <p className="mt-6 text-sm leading-6 text-slate-600">
-              Preview the editable forms at no charge. Change the logo and company details, enter your information, then save locally or print. Entries are not submitted to Already Here LLC. Paid tiers retain their existing license and support terms.
+              Preview the editable forms at no charge. Change the logo, company details and theme, enter your information, then save locally or print. Entries are not submitted to Already Here LLC. Paid tiers retain their existing license and support terms.
             </p>
           </div>
 
@@ -127,7 +127,7 @@ export default function FieldOperationsTemplateLibraryPage() {
             <ol className="mt-6 grid list-decimal gap-3 pl-5 text-sm text-slate-700">
               <li>Select the tier that matches your team size and support needs.</li>
               <li>Complete checkout. You will be redirected to a download page.</li>
-              <li>Open a complete form, replace the logo and company information, and fill in the job details.</li>
+              <li>Open a complete form, replace the logo, company information and theme, and fill in the job details.</li>
               <li>Save an editable offline copy or print a PDF. Use the raw files for import into your existing tools.</li>
             </ol>
           </div>

@@ -18,12 +18,20 @@ with sync_playwright() as p:
    assert page.locator('#brand-title').inner_text()=='Already Here LLC'
    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(n,width)
    assert page.locator('#brand-logo').evaluate('el=>el.complete && el.naturalWidth>0')
-   page.get_by_text('Customize logo & company information',exact=True).click()
+   page.get_by_text('Customize logo, company information & theme',exact=True).click()
    page.locator('#brand_name').fill('Example Client Systems')
    page.locator('#brand_email').fill('dispatch@example.test')
    assert page.locator('#brand-title').inner_text()=='Example Client Systems'
    assert 'dispatch@example.test' in page.locator('#brand-contact').inner_text()
    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+   # Preset plus custom light primary and accent must survive and remain legible.
+   page.locator('#theme').select_option('forest')
+   assert page.locator('#brand_color').input_value()=='#173f37'
+   page.locator('#brand_color').fill('#eff0f3')
+   page.locator('#accent_color').fill('#ffe999')
+   assert page.locator('#theme').input_value()=='custom'
+   assert page.locator('.masthead').evaluate('el=>getComputedStyle(el).backgroundColor')=='rgb(239, 240, 243)'
+   assert page.locator('.masthead').evaluate('el=>getComputedStyle(el).color')=='rgb(0, 0, 0)'
    # Replace raster logo from real existing image; preserve data URL offline.
    page.locator('#logo-file').set_input_files(str(repo/'public/logo.png'))
    page.get_by_text("Logo updated locally.",exact=True).wait_for()
@@ -43,6 +51,10 @@ with sync_playwright() as p:
    offline=ctx.new_page();offline.on('pageerror',lambda x:errs.append(str(x)));offline.goto(dest.as_uri())
    assert offline.locator('#brand-title').inner_text()=='Example Client Systems'
    assert offline.locator('#brand-logo').get_attribute('src')==data
+   assert offline.locator('#brand_color').input_value()=='#eff0f3'
+   assert offline.locator('#accent_color').input_value()=='#ffe999'
+   assert offline.locator('#theme').input_value()=='custom'
+   assert offline.locator('.masthead').evaluate('el=>getComputedStyle(el).backgroundColor')=='rgb(239, 240, 243)'
    assert offline.locator('.section textarea').first.input_value()=='Notes with <html> & newline\nSecond line'
    if text_fields.count():assert 'REF-TEST-123 <script>' in offline.locator('.section input[type=text]').first.input_value()
    if checks.count():assert offline.locator('input[type=checkbox]').first.is_checked()

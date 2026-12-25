@@ -17,8 +17,8 @@ for (const [slug, sourceType] of Object.entries(slugs)) {
   const markup = fs.readFileSync(root + slug + '.html', 'utf8');
   assert.ok(landing.includes(`slug: '${slug}'`));
   assert.ok(download.includes(`slug: '${slug}'`));
-  assert.ok(markup.includes('Customize logo &amp; company information'));
-  for (const id of ['brand_name', 'brand_email', 'brand_phone', 'brand_web', 'brand_city', 'logo-file', 'save', 'print']) {
+  assert.ok(markup.includes('Customize logo, company information &amp; theme'));
+  for (const id of ['brand_name', 'brand_email', 'brand_phone', 'brand_web', 'brand_city', 'logo-file', 'theme', 'brand_color', 'accent_color', 'save', 'print']) {
     assert.ok(markup.includes(`id="${id}"`), slug + ' missing ' + id);
   }
   assert.match(markup, /connect-src 'none'; form-action 'none'/);

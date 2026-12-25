@@ -32,7 +32,7 @@ export default async function ThankYouPage({ searchParams }: Props) {
         : 'Submission received.';
 
   const body = fieldOpsDownloads
-    ? 'Open each ready-to-use form, replace the company logo and details, enter your record, and save an editable copy or print a PDF. Raw import files are still available. Your Stripe receipt, not this download link, confirms any purchase.'
+    ? 'Open each ready-to-use form, replace the company logo, details and theme, enter your record, and save an editable copy or print a PDF. Raw import files are still available. Your Stripe receipt, not this download link, confirms any purchase.'
     : paymentSucceeded && !offer
       ? 'Thank you. Your payment went through, and Stripe will email your receipt. Already Here LLC will follow up to confirm scheduling and next steps.'
       : 'The dispatch request has been submitted. If the coverage fit and schedule alignment are workable, the next step is dispatch confirmation.';
