@@ -44,3 +44,14 @@ assert.match(landing, /Open editable form/);
 assert.match(download, /Open editable form/);
 assert.match(download, /Stripe receipt, not this download link/);
 console.log('5 branded templates, raw-source field coverage, isolation, page links and embedded script verified');
+
+// The private operations entry points must lead to the same five public blank assets.
+const workspacePage = fs.readFileSync('app/dashboard/field-operations/page.tsx', 'utf8');
+for (const filename of ['work-order-template.html', 'technician-intake-template.html', 'asset-register-template.html', 'closeout-checklist.html', 'quote-to-cash-checklist.html']) {
+  assert.ok(workspacePage.includes(filename), filename);
+}
+assert.ok(workspacePage.includes('rel="noopener noreferrer"'));
+assert.ok(workspacePage.includes('referrerPolicy="no-referrer"'));
+for (const route of ['app/dashboard/page.tsx', 'app/command-center/page.tsx']) {
+  assert.ok(fs.readFileSync(route, 'utf8').includes('/dashboard/field-operations'));
+}

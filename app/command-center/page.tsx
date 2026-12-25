@@ -6,6 +6,7 @@ export const metadata: Metadata = {
 };
 
 const sections = [
+  { href: '/dashboard/field-operations', label: 'Field operations forms', description: 'Approved blank forms for dispatch, screening, assets, closeout and quote-to-cash.' },
   { href: '/command-center/health', label: 'Health & Revenue', description: 'Component health, CI capacity, durable backend status, and the $500/day action queue.' },
   { href: '/command-center/agents', label: 'Agents', description: 'Manage and monitor active agents.' },
   { href: '/command-center/approvals', label: 'Approvals', description: 'Review pending approvals.' },

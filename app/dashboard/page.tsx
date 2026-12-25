@@ -11,6 +11,7 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 const sections = [
+  { title: 'Field operations forms', description: 'Branded editable work-order, intake, asset, closeout and quote-to-cash forms.', action: 'Open forms', href: '/dashboard/field-operations' },
   { title: 'Technician network', description: 'Applicants, dispatch-ready technicians, and skill matching.', action: 'View network', href: '/technician-network' },
   { title: 'Work orders', description: 'Open dispatches, assignments, and closeout queue.', action: 'View work orders', href: '/dispatch' },
   { title: 'Opportunities', description: 'Qualified leads, proposals, and revenue pipeline.', action: 'View pipeline', href: '/revenue-mesh' },
