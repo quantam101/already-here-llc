@@ -46,8 +46,13 @@ with sync_playwright() as p:
     page.locator('summary').click();page.screenshot(path=str(out/'quote-mobile.png'),full_page=True)
     page.emulate_media(media='print');page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
     page.pdf(path=str(out/'quote-print.pdf'),format='Letter',print_background=True);page.emulate_media(media='screen')
+   # A printed value that is subsequently redacted must not survive as hidden HTML.
+   ta.first.fill('PRIVATE_PRINT_SENTINEL_7436')
+   page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+   ta.first.fill('Notes with <html> & newline\nSecond line')
    with page.expect_download() as ev:page.locator('#save').click()
    download=ev.value;dest=out/f'{n}-{width}.html';download.save_as(str(dest))
+   assert 'PRIVATE_PRINT_SENTINEL_7436' not in dest.read_text()
    offline=ctx.new_page();offline.on('pageerror',lambda x:errs.append(str(x)));offline.goto(dest.as_uri())
    assert offline.locator('#brand-title').inner_text()=='Example Client Systems'
    assert offline.locator('#brand-logo').get_attribute('src')==data

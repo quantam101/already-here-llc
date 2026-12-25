@@ -97,6 +97,7 @@ const printValues=()=>{
   for(const row of document.querySelectorAll('label.row'))row.querySelector('.check-print').textContent=row.querySelector('input').checked?'✓':'';
 };
 window.addEventListener('beforeprint',printValues);
+window.addEventListener('afterprint',()=>{for(const node of document.querySelectorAll('.print-value,.check-print'))node.textContent='';});
 byId('print').addEventListener('click',()=>{printValues();window.print();});
 byId('save').addEventListener('click',()=>{
   sync();
@@ -108,6 +109,8 @@ byId('save').addEventListener('click',()=>{
     else if(el.tagName==='SELECT'){[...target.options].forEach((o,i)=>o.toggleAttribute('selected',i===el.selectedIndex));}
     else {target.setAttribute('value',el.value);}
   }
+  // Never serialize stale hidden print text after editing/redacting a record.
+  for(const node of copy.querySelectorAll('.print-value,.check-print'))node.textContent='';
   copy.querySelector('#logo-status').textContent='';
   const blob=new Blob(['<!doctype html>\n'+copy.outerHTML],{type:'text/html;charset=utf-8'});
   const url=URL.createObjectURL(blob);const a=document.createElement('a');

@@ -25,9 +25,12 @@ for (const [slug, sourceType] of Object.entries(slugs)) {
   assert.match(markup, /src="data:image\/jpeg;base64,/);
   assert.ok(!markup.includes('<script src='));
   assert.ok(!markup.includes('<form action='));
-  const script = markup.match(/<script>([\s\S]+)<\/script>/)?.[1];
-  assert.ok(script);
-  new vm.Script(script); // generated embedded script must parse
+  // The generator emits a known single inline script. Inspect its exact boundaries, not an HTML sanitizer.
+  const start = markup.indexOf('<script>');
+  const end = markup.lastIndexOf('</script>');
+  assert.ok(start >= 0 && end > start);
+  new vm.Script(markup.slice(start + '<script>'.length, end));
+  assert.ok(markup.includes("copy.querySelectorAll('.print-value,.check-print')"));
   if (sourceType === 'csv') {
     for (const field of raw.split('\n')[0].split(',')) {
       assert.ok(markup.includes(`id="record_${field}"`), slug + ' missing original column ' + field);
