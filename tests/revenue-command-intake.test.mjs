@@ -351,6 +351,18 @@ for (const [name, title, body] of [
 }
 
 
+
+const truckBrakeTrailerRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Brake Test',
+  company: 'Driver',
+  email: 'truck-brake@example.invalid',
+  title: 'Truck brake repair',
+  body: 'The truck needs brake repairs. I use it for towing a trailer.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(truckBrakeTrailerRepair, 'AutoWorks', 'trailer mentions must not turn vehicle brake repair into hauling work');
+
 const scannerChargingSystemRepair = classifyRevenueIntake({
   source: 'website_dispatch_form',
   fullName: 'Scanner Charging Test',
