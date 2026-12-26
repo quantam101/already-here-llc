@@ -6,6 +6,7 @@ import { RFQTimelinePicker } from './RFQTimelinePicker';
 
 const acceptedFileTypes = ['application/pdf', 'image/jpeg', 'image/png'];
 const maxFileSize = 10 * 1024 * 1024;
+const rfqMessageLimit = 3000; // matches maxFieldLengths.message in app/api/dispatch/route.ts
 
 type SubmitState = { error: string | null; success: boolean };
 
@@ -62,11 +63,24 @@ export function RFQForm() {
     const attributedLeadId = (campaignParams.get('lead_id') || '').trim();
     const validCampaignLeadId = /^AH-CBL-[0-9a-f-]{36}$/.test(attributedLeadId) ? attributedLeadId : '';
     const utmSource = (campaignParams.get('utm_source') || '').slice(0, 100);
+    const cleanParam = (name: string) => {
+      const value = (campaignParams.get(name) || '').trim();
+      return /^[A-Za-z0-9_.-]{1,120}$/.test(value) ? value : '';
+    };
+    const utmCampaign = cleanParam('utm_campaign');
+    const utmContent = cleanParam('utm_content');
+    const adClickId = cleanParam('gclid');
 
-    const message = [
+    const adTrackingLines = [
+      ...(utmCampaign ? [`RFQ campaign: ${utmCampaign}${utmContent ? ` (${utmContent})` : ''}`] : []),
+      ...(adClickId ? [`Google Ads click ID: ${adClickId}`] : [])
+    ];
+
+    const buildMessage = (tracking: string[]) => [
       'RFQ / Project-based bid request',
       ...(validCampaignLeadId ? [`Attributed Phoenix cabling guide lead: ${validCampaignLeadId}`] : []),
       ...(utmSource ? [`RFQ referral source: ${utmSource}`] : []),
+      ...tracking,
       '',
       `Project scope: ${String(sourceData.get('projectScope') || '').trim()}`,
       `Timeline / bid deadline: ${String(sourceData.get('timeline') || '').trim()}`,
@@ -78,6 +92,10 @@ export function RFQForm() {
       '',
       `Additional notes: ${String(sourceData.get('notes') || '').trim() || 'None'}`
     ].join('\n');
+    // Ad tracking must never push a customer's request past the dispatch
+    // message limit; drop the tracking lines rather than reject the RFQ.
+    const trackedMessage = buildMessage(adTrackingLines);
+    const message = trackedMessage.length <= rfqMessageLimit ? trackedMessage : buildMessage([]);
 
     const dispatchData = new FormData();
     dispatchData.set('fullName', String(sourceData.get('fullName') || '').trim());
