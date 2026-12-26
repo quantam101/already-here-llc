@@ -606,6 +606,18 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must route as operational dispatch work`);
 }
 
+
+const truckLiftPlatformRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Lift Platform Test',
+  company: 'Driver',
+  email: 'truck-lift-platform@example.invalid',
+  title: 'Onsite truck repair',
+  body: 'The truck lift platform is stuck down and needs repair onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(truckLiftPlatformRepair, 'AutoWorks', 'mechanical lift platforms must not be treated as digital platforms');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

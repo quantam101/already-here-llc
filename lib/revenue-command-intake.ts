@@ -193,7 +193,7 @@ function hasGovernmentPurchasingIntent(value: string): boolean {
 }
 
 function hasDigitalOutageContext(value: string): boolean {
-  const digitalTarget = '(?:portals?|applications?|websites?|software|platform|point[\\s-]of[\\s-]sale(?:\\s+system)?|pos\\s+system|(?:computer|server|network|it)\\s+system)';
+  const digitalTarget = '(?:portals?|applications?|websites?|software|(?:software|web|online|cloud)\\s+platform|point[\\s-]of[\\s-]sale(?:\\s+system)?|pos\\s+system|(?:computer|server|network|it)\\s+system)';
   return new RegExp(`\\b${digitalTarget}\\b[\\s\\S]{0,40}\\b(?:down|outage|offline|not working)\\b`).test(value)
     || new RegExp(`\\b(?:down|outage|offline)\\b[\\s\\S]{0,40}\\b${digitalTarget}\\b`).test(value);
 }
