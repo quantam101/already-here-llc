@@ -495,6 +495,23 @@ const governmentOfficeNetworkOutage = classifyRevenueIntake({
 });
 assert.equal(governmentOfficeNetworkOutage, 'Dispatch', 'a government office repair-vendor mention must not become purchasing intent');
 
+
+for (const [name, title, body, expected] of [
+  ['database dump restore', 'Onsite database restore', 'Restore the database dump on the onsite server.', 'Dispatch'],
+  ['debris dump run', 'Need a dump run', 'Need a dump run for construction debris.', 'Hauling']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'dump-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must distinguish data exports from disposal hauling`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

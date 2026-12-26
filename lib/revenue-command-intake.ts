@@ -167,6 +167,16 @@ function hasPhysicalPickupIntent(value: string): boolean {
   return /\b(?:pick\s*up|pickup)\s+(?:the\s+|some\s+|our\s+)?(?:products?|items?|equipment|furniture|debris|junk|trailer|cargo|materials?)\b/.test(value);
 }
 
+function hasHaulingDumpIntent(value: string): boolean {
+  for (const match of value.matchAll(/\bdumps?\b/g)) {
+    const index = match.index || 0;
+    const context = value.slice(Math.max(0, index - 40), index + match[0].length + 40);
+    if (/\b(?:database|data|memory|log|logs|sql|backup|server)\b/.test(context)) continue;
+    return true;
+  }
+  return false;
+}
+
 function hasGovernmentPurchasingIntent(value: string): boolean {
   if (!/\bgovernment\b/.test(value)) return false;
   if (/\b(?:purchasing|procurement)\b/.test(value)) return true;
@@ -222,7 +232,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade', 'deployment'])) dispatchScore += 2;
 
   let haulingScore = 0;
-  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'storage cleanout'])) haulingScore += 8;
+  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'storage cleanout']) || hasHaulingDumpIntent(content)) haulingScore += 8;
   if (hasHaulingTrailerIntent(content)) haulingScore += 5;
   if (hasPhysicalPickupIntent(content)) haulingScore += 4;
   else if (containsAnyTerm(content, ['pickup', 'pick up'])) haulingScore += 3;
