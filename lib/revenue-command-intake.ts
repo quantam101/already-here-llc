@@ -170,6 +170,8 @@ function hasPhysicalPickupIntent(value: string): boolean {
 function hasHaulingDumpIntent(value: string): boolean {
   for (const match of value.matchAll(/\bdumps?\b/g)) {
     const index = match.index || 0;
+    const after = value.slice(index + match[0].length, index + match[0].length + 16);
+    if (/^\s+truck\b/.test(after)) continue;
     const context = value.slice(Math.max(0, index - 40), index + match[0].length + 40);
     if (/\b(?:database|data|memory|log|logs|sql|backup|server)\b/.test(context)) continue;
     return true;
