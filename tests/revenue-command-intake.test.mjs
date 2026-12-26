@@ -249,6 +249,17 @@ const jumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(jumpStartRequest, 'AutoWorks', 'jump-start language must route dead-vehicle battery requests to AutoWorks');
 
+const metaphoricalJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Network Rollout Test',
+  company: 'Retail Group',
+  email: 'network-jump@example.invalid',
+  title: 'Jump-start network rollout',
+  body: 'We need help jump-starting a wireless network rollout across two offices.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(metaphoricalJumpStartRequest, 'Dispatch', 'metaphorical jump-start language without vehicle context must remain Dispatch');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

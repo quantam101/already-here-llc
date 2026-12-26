@@ -83,6 +83,11 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
   return terms.some((term) => containsTerm(value, term));
 }
 
+function hasAutomotiveJumpStartIntent(value: string): boolean {
+  return /jump[\s-]*start(?:ing|ed)?\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:dead\s+)?(?:car|vehicle|truck|battery|engine)\b/.test(value)
+    || /\b(?:car|vehicle|truck|battery|engine)\b.{0,40}jump[\s-]*start/.test(value);
+}
+
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
 const CONTROLLED_DISPATCH_SERVICE_TYPES = new Set([
@@ -114,7 +119,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
 
   const content = `${input.title} ${input.body}`.toLowerCase();
   if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
-  if (containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start', 'jump start', 'jump-start'])) return 'AutoWorks';
+  if (containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start']) || hasAutomotiveJumpStartIntent(content)) return 'AutoWorks';
   if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'trailer', 'storage cleanout', 'storage unit'])) return 'Hauling';
   if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
   if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
