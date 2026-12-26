@@ -97,7 +97,7 @@ function hasUpsPowerContext(value: string): boolean {
 function hasServiceTargetIntent(value: string, equipmentPattern: string): boolean {
   const actionBeforeTarget = new RegExp(`\\b(?:repair|repairs|repairing|restart|restarting|replace|replacement|install|installation|configure|configuration|troubleshoot|troubleshooting|fix|fixing|service|servicing)\\s+(?:a|an|the|our|my)?\\s*${equipmentPattern}`);
   const targetBeforeAction = new RegExp(`${equipmentPattern}\\s+(?:repair|repairs|repairing|restart|restarting|replacement|installation|configuration|troubleshooting|fault|faults|failure|failures|problem|problems|issue|issues)\\b`);
-  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are)\\s+(?:not\\s+)?|won't\\s+|wont\\s+|stopped\\s+)?(?:down|offline|dead|faulty|failing|working|charging)\\b`);
+  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are)\\s+)?(?:down|offline|dead|faulty|failing)\\b|${equipmentPattern}\\s+(?:(?:is|are)\\s+not|won't|wont|stopped)\\s+(?:working|charging)\\b`);
   return actionBeforeTarget.test(value) || targetBeforeAction.test(value) || targetState.test(value);
 }
 

@@ -438,7 +438,8 @@ for (const [name, title, body, expected] of [
   ['UPS Store landmark', 'Need a jump start', 'I am at the UPS Store. My battery is dead.', 'AutoWorks'],
   ['badge reader not working', 'Badge reader is not working', 'Please repair it.', 'Dispatch'],
   ['access control stopped working', 'Access control system stopped working', 'Please send help.', 'Dispatch'],
-  ['POS system service target', 'Need a jump start', 'The POS system is down and needs a restart.', 'Dispatch']
+  ['POS system service target', 'Need a jump start', 'The POS system is down and needs a restart.', 'Dispatch'],
+  ['working badge reader mention', 'Badge reader is working', 'No service is needed today.', 'AI lead capture']
 ]) {
   const lane = classifyRevenueIntake({
     source: 'website_dispatch_form',
