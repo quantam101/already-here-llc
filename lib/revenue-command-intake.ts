@@ -143,11 +143,13 @@ function hasAutomotiveJumpStartIntent(value: string): boolean {
     const after = value.slice(index + match[0].length, index + match[0].length + 100);
     const objectClause = after.split(/[.!?,;:\n]/)[0] || '';
     const upsObject = /\bups\b/.test(objectClause) && !/\bups\s+store\b/.test(objectClause);
-    const nonAutomotiveObject = upsObject || /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|scanners?|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(objectClause);
-    const vehicleObject = /\b(?:car|vehicle|truck|battery|engine)\b/.test(objectClause);
+    const nonAutomotiveMatch = objectClause.match(/\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|scanners?|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/);
+    const vehicleMatch = objectClause.match(/\b(?:car|vehicle|truck|battery|engine)\b/);
+    const ambiguousVehicleObject = vehicleMatch ? /^(?:battery|engine)$/.test(vehicleMatch[0]) : false;
+    const nonAutomotiveObject = upsObject || Boolean(nonAutomotiveMatch && (!vehicleMatch || (nonAutomotiveMatch.index || 0) < (vehicleMatch.index || 0) || ambiguousVehicleObject));
     const vehicleContext = /\b(?:car|vehicle|truck)\b/.test(before) || (!upsPowerContext && /\b(?:dead\s+battery|battery)\b/.test(before));
     if (nonAutomotiveObject) continue;
-    if (vehicleObject || vehicleContext) return true;
+    if (vehicleMatch || vehicleContext) return true;
     if (/\b(?:need|needs|needed|want|wants|wanted|request|requesting|for)\s+a\s+$/.test(before)) sawStandaloneRequest = true;
   }
   if (!sawStandaloneRequest) return false;

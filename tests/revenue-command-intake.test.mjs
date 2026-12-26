@@ -618,6 +618,18 @@ const truckLiftPlatformRepair = classifyRevenueIntake({
 });
 assert.equal(truckLiftPlatformRepair, 'AutoWorks', 'mechanical lift platforms must not be treated as digital platforms');
 
+
+const vehicleAtServerRoomProject = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Server Room Project Jump Test',
+  company: 'Driver',
+  email: 'server-room-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'My car is in the server room project parking area.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(vehicleAtServerRoomProject, 'AutoWorks', 'a vehicle object must not lose to later parking or project landmarks');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
