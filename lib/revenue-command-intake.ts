@@ -83,14 +83,33 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
   return terms.some((term) => containsTerm(value, term));
 }
 
+type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
+
+const LANE_TERMS: Array<[ClassifiedLane, string[]]> = [
+  ['AutoWorks', ['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks', 'mechanic']],
+  ['Hauling', ['haul', 'hauling', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer']],
+  ['Procurement', ['rfq', 'procurement', 'vendor', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding', 'bid', 'portal', 'government']],
+  ['Product / Affiliate', ['affiliate', 'product', 'products', 'digital download', 'gumroad', 'payhip', 'fly design']],
+  ['Dispatch', ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'smart hands', 'field', 'technical field operations', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment']]
+];
+
+function countTermMatches(value: string, terms: string[]): number {
+  return terms.reduce((count, term) => count + (containsTerm(value, term) ? 1 : 0), 0);
+}
+
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
-  const value = text(input);
-  if (containsAnyTerm(value, ['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks'])) return 'AutoWorks';
-  if (containsAnyTerm(value, ['haul', 'hauling', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer'])) return 'Hauling';
-  if (containsAnyTerm(value, ['rfq', 'procurement', 'vendor registration', 'vendor application', 'vendor onboarding', 'bid', 'portal', 'government'])) return 'Procurement';
-  if (containsAnyTerm(value, ['affiliate', 'product', 'products', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
-  if (containsAnyTerm(value, ['dispatch', 'network', 'networking', 'printer', 'wireless', 'router', 'routing', 'pos', 'smart hands', 'field', 'rollout', 'site', 'onsite'])) return 'Dispatch';
-  return 'AI lead capture';
+  const content = `${input.title} ${input.body}`.toLowerCase();
+  const serviceType = (input.serviceType || '').toLowerCase();
+  let bestLane: IntakeLane = 'AI lead capture';
+  let bestScore = 0;
+  for (const [lane, terms] of LANE_TERMS) {
+    const score = countTermMatches(content, terms) + countTermMatches(serviceType, terms) * 3;
+    if (score > bestScore) {
+      bestLane = lane;
+      bestScore = score;
+    }
+  }
+  return bestLane;
 }
 
 export function scoreRevenueIntake(input: RevenueIntakeInput, lane: IntakeLane): { priority: IntakePriority; score: number } {

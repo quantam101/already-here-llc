@@ -145,6 +145,40 @@ const pluralPrinterRouting = classifyRevenueIntake({
 });
 assert.equal(pluralPrinterRouting, 'Dispatch', 'plural printer language must still route as dispatch work');
 
+
+const upsBatteryItRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'UPS Test',
+  company: 'Client Site',
+  email: 'ups@example.invalid',
+  title: 'Replace UPS batteries onsite',
+  body: 'Two UPS batteries are failing in the network closet.',
+  serviceType: 'Network / server / infrastructure'
+});
+assert.equal(upsBatteryItRequest, 'Dispatch', 'selected IT infrastructure service must outweigh battery terminology for UPS work');
+
+const downedPortalItRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Portal Test',
+  company: 'Client Site',
+  email: 'portal-down@example.invalid',
+  title: 'Customer portal is down',
+  body: 'Staff cannot reach the customer portal; investigate the managed network and server.',
+  serviceType: 'Managed IT / recurring support'
+});
+assert.equal(downedPortalItRequest, 'Dispatch', 'selected managed IT service must outweigh portal terminology for a downed customer portal');
+
+const vendorSetupPaperwork = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Setup Test',
+  company: 'Client Site',
+  email: 'vendor-setup@example.invalid',
+  title: 'Vendor setup paperwork',
+  body: 'Please complete our vendor setup paperwork for approval review.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(vendorSetupPaperwork, 'Procurement', 'vendor setup paperwork must create a procurement review target when no operational service is selected');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
