@@ -98,6 +98,30 @@ const product = buildRevenueIntakeProof({
 assert.equal(product.lane, 'Product / Affiliate');
 assert.ok(product.databaseReadyWrites.some((write) => write.table === 'products'));
 
+
+const generatedIdentifierWithBid = buildRevenueIntakeProof({
+  source: 'website_dispatch_form',
+  fullName: 'Recovery Test',
+  company: 'Test',
+  email: 'recovery@example.invalid',
+  title: '[AH-01BIDXXXXXXXXXXXXXXXXXXXXX] Smart Hands — Phoenix',
+  body: 'Isolated recovery verification.',
+  serviceType: 'Smart Hands',
+  submittedAt: '2026-06-18T12:00:00.000Z'
+});
+assert.equal(generatedIdentifierWithBid.lane, 'Dispatch', 'letters inside generated identifiers must not trigger procurement keyword routing');
+
+const lexicalBid = classifyRevenueIntake({
+  source: 'test_procurement',
+  fullName: 'Procurement Test',
+  company: 'Vendor Target',
+  email: 'proc@example.invalid',
+  title: 'Bid review',
+  body: 'Review this bid before submission.',
+  serviceType: 'Procurement review'
+});
+assert.equal(lexicalBid, 'Procurement', 'a real standalone bid mention still routes to procurement');
+
 const score = scoreRevenueIntake({
   source: 'test',
   fullName: 'Score Test',

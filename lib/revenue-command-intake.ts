@@ -51,13 +51,25 @@ function text(input: RevenueIntakeInput): string {
   return `${input.title} ${input.body} ${input.serviceType || ''}`.toLowerCase();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsTerm(value: string, term: string): boolean {
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(term)}([^a-z0-9]|$)`).test(value);
+}
+
+function containsAnyTerm(value: string, terms: string[]): boolean {
+  return terms.some((term) => containsTerm(value, term));
+}
+
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   const value = text(input);
-  if (['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks'].some((term) => value.includes(term))) return 'AutoWorks';
-  if (['haul', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer'].some((term) => value.includes(term))) return 'Hauling';
-  if (['rfq', 'procurement', 'vendor registration', 'bid', 'portal', 'government'].some((term) => value.includes(term))) return 'Procurement';
-  if (['affiliate', 'product', 'digital download', 'gumroad', 'payhip', 'fly design'].some((term) => value.includes(term))) return 'Product / Affiliate';
-  if (['dispatch', 'network', 'printer', 'wireless', 'pos', 'smart hands', 'field', 'rollout', 'site'].some((term) => value.includes(term))) return 'Dispatch';
+  if (containsAnyTerm(value, ['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks'])) return 'AutoWorks';
+  if (containsAnyTerm(value, ['haul', 'hauling', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer'])) return 'Hauling';
+  if (containsAnyTerm(value, ['rfq', 'procurement', 'vendor', 'vendor registration', 'bid', 'portal', 'government'])) return 'Procurement';
+  if (containsAnyTerm(value, ['affiliate', 'product', 'products', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
+  if (containsAnyTerm(value, ['dispatch', 'network', 'printer', 'wireless', 'pos', 'smart hands', 'field', 'rollout', 'site', 'onsite'])) return 'Dispatch';
   return 'AI lead capture';
 }
 
@@ -67,9 +79,9 @@ export function scoreRevenueIntake(input: RevenueIntakeInput, lane: IntakeLane):
   if (lane === 'Dispatch') score += 25;
   if (lane === 'AutoWorks' || lane === 'Hauling') score += 20;
   if (lane === 'Procurement') score += 15;
-  const urgent = ['urgent', 'today', 'same-day', 'by noon', 'asap'].some((term) => value.includes(term));
+  const urgent = containsAnyTerm(value, ['urgent', 'today', 'same-day', 'by noon', 'asap']);
   if (urgent) score += 30;
-  if (['revenue', '$500', 'paid', 'quote', 'rfq', 'client', 'dispatch'].some((term) => value.includes(term))) score += 20;
+  if (containsAnyTerm(value, ['revenue', '$500', 'paid', 'quote', 'rfq', 'client', 'dispatch'])) score += 20;
   if ((input.estimatedValueCents || 0) >= 50000 || value.includes('$500')) score += 25;
   if (urgent && score >= 85) return { priority: 'P0', score };
   if (score >= 55) return { priority: 'P1', score };
