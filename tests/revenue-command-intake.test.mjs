@@ -272,6 +272,29 @@ const engineJumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(engineJumpStartRequest, 'AutoWorks', 'engine jump-start objects must route to AutoWorks when battery context follows');
 
+
+const generatorJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Generator Jump Test',
+  company: 'Facility',
+  email: 'generator-jump@example.invalid',
+  title: 'Jump-start backup generator',
+  body: 'Please jump-start the backup generator engine.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(generatorJumpStartRequest, 'AI lead capture', 'stationary generator engines must not create vehicle records');
+
+const badgeReaderJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Badge Reader Jump Test',
+  company: 'Facility',
+  email: 'badge-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'Onsite badge-reader restart for the access-control panel.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(badgeReaderJumpStartRequest, 'Dispatch', 'IT equipment context must reject metaphorical jump-start requests as automotive work');
+
 const metaphoricalJumpStartRequest = classifyRevenueIntake({
   source: 'website_dispatch_form',
   fullName: 'Network Rollout Test',
