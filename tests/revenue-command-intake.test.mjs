@@ -305,6 +305,23 @@ const multilineBatteryJumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(multilineBatteryJumpStartRequest, 'AutoWorks', 'dead-battery context on a preceding line must route jump-start requests to AutoWorks');
 
+
+for (const [name, title, body, expected] of [
+  ['onsite junk cleanout', 'Onsite junk cleanout', 'Need an onsite junk cleanout this week.', 'Hauling'],
+  ['digital download project', 'Digital download project', 'Need help with a digital download project.', 'Product / Affiliate']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must outrank generic onsite/project dispatch words`);
+}
+
 const upsNetworkJumpStartRequest = classifyRevenueIntake({
   source: 'website_dispatch_form',
   fullName: 'UPS Network Test',
