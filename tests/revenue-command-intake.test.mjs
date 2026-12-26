@@ -293,6 +293,23 @@ const upsNetworkJumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(upsNetworkJumpStartRequest, 'Dispatch', 'UPS battery work and network-rollout jumpstart language must remain Dispatch');
 
+for (const [name, title, body] of [
+  ['POS upgrade', 'POS upgrade project', 'Need a jump start on our POS upgrade project.'],
+  ['database migration', 'Database migration', 'Need onsite help to jump-start the database engine migration.'],
+  ['charging system', 'Jump-start needed', 'Jump-start the dead battery and check the charging system.']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Context Test',
+    email: 'context@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, name === 'charging system' ? 'AutoWorks' : 'Dispatch', `${name} must route by domain context`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

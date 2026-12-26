@@ -91,15 +91,15 @@ function hasAutomotiveJumpStartIntent(value: string): boolean {
     const before = value.slice(Math.max(0, index - 80), index);
     const after = value.slice(index + match[0].length, index + match[0].length + 100);
     const objectClause = after.split(/[.!?,;:\n]/)[0] || '';
-    const itObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|system)\b/.test(objectClause);
-    const vehicleObject = /\b(?:car|vehicle|truck|engine|battery)\b/.test(objectClause);
-    const vehicleContext = /\b(?:car|vehicle|truck|engine|dead\s+battery|battery)\b/.test(before);
+    const itObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade)\b/.test(objectClause);
+    const vehicleObject = /\b(?:car|vehicle|truck|battery)\b/.test(objectClause);
+    const vehicleContext = /\b(?:car|vehicle|truck|dead\s+battery|battery)\b/.test(before);
     if (itObject) continue;
     if (vehicleObject || vehicleContext) return true;
     if (/\b(?:need|needs|needed|want|wants|wanted|request|requesting|for)\s+a\s+$/.test(before)) sawStandaloneRequest = true;
   }
   if (!sawStandaloneRequest) return false;
-  return !/\bups\b/.test(value) || /\b(?:car|vehicle|truck|engine)\b/.test(value);
+  return !/\bups\b/.test(value) || /\b(?:car|vehicle|truck)\b/.test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
@@ -133,12 +133,15 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
 
   const content = `${input.title} ${input.body}`.toLowerCase();
   if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
-  if (containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start']) || hasAutomotiveJumpStartIntent(content)) return 'AutoWorks';
+  const strongVehicleContext = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start']);
+  const dispatchContext = containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'database', 'migration', 'upgrade']);
+  if (dispatchContext && !strongVehicleContext) return 'Dispatch';
+  if (strongVehicleContext || hasAutomotiveJumpStartIntent(content)) return 'AutoWorks';
   if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'trailer', 'storage cleanout', 'storage unit'])) return 'Hauling';
   if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
   if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
   if (containsAnyTerm(content, ['vendor', 'portal', 'government'])) return 'Procurement';
-  if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling'])) return 'AutoWorks';
+  if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling', 'charging system'])) return 'AutoWorks';
   if (containsAnyTerm(content, ['pickup', 'storage'])) return 'Hauling';
   if (containsAnyTerm(content, ['product', 'products'])) return 'Product / Affiliate';
   return 'AI lead capture';
