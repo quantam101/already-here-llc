@@ -470,6 +470,18 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must prioritize the requested service action over incidental location or equipment nouns`);
 }
 
+
+const governmentProductPortal = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Product Portal Test',
+  company: 'Vendor Target',
+  email: 'government-products@example.invalid',
+  title: 'Register products on government purchasing portal',
+  body: 'Please help register our products on the government purchasing portal.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentProductPortal, 'Procurement', 'government purchasing portal registrations must create procurement targets rather than product drafts');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

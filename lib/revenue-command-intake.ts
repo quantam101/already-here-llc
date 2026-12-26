@@ -167,6 +167,10 @@ function hasPhysicalPickupIntent(value: string): boolean {
   return /\b(?:pick\s*up|pickup)\s+(?:the\s+|some\s+|our\s+)?(?:products?|items?|equipment|furniture|debris|junk|trailer|cargo|materials?)\b/.test(value);
 }
 
+function hasGovernmentPurchasingIntent(value: string): boolean {
+  return /\bgovernment\b/.test(value) && /\b(?:purchasing|procurement|portal|register|registered|registration|vendor)\b/.test(value);
+}
+
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
 const CONTROLLED_DISPATCH_SERVICE_TYPES = new Set([
@@ -197,7 +201,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (serviceLane) return serviceLane;
 
   const content = `${input.title} ${input.body}`.toLowerCase();
-  if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
+  if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding']) || hasGovernmentPurchasingIntent(content)) return 'Procurement';
 
   const strongVehicleEvidence = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start', 'obd']);
   const poweredEquipmentEvidence = hasUpsPowerContext(content) || hasScannerEquipmentContext(content) || containsTerm(content, 'generator');
