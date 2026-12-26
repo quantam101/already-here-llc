@@ -168,7 +168,9 @@ function hasPhysicalPickupIntent(value: string): boolean {
 }
 
 function hasGovernmentPurchasingIntent(value: string): boolean {
-  return /\bgovernment\b/.test(value) && /\b(?:purchasing|procurement|portal|register|registered|registration|vendor)\b/.test(value);
+  if (!/\bgovernment\b/.test(value)) return false;
+  if (/\b(?:purchasing|procurement)\b/.test(value)) return true;
+  return /\b(?:register|registered|registration)\b/.test(value) && /\bportal\b/.test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;

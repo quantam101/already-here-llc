@@ -483,6 +483,18 @@ const governmentProductPortal = classifyRevenueIntake({
 });
 assert.equal(governmentProductPortal, 'Procurement', 'government purchasing portal registrations must create procurement targets rather than product drafts');
 
+
+const governmentOfficeNetworkOutage = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Network Test',
+  company: 'Government Office',
+  email: 'government-network@example.invalid',
+  title: 'Government office network outage',
+  body: 'The network is down and our normal repair vendor is unavailable.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentOfficeNetworkOutage, 'Dispatch', 'a government office repair-vendor mention must not become purchasing intent');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
