@@ -48,8 +48,8 @@ export function proxy(request: NextRequest) {
   }
 
   if (decision.kind === 'protected') {
-    const password = process.env.OPS_PORTAL_PASSWORD ?? '';
-    const user = process.env.OPS_PORTAL_USER || 'ops';
+    const password = process.env.OPS_PORTAL_PASSWORD?.trim() ?? '';
+    const user = process.env.OPS_PORTAL_USER?.trim() || 'ops';
 
     // Fail closed: with no password configured, internal views do not exist.
     if (!password) {
