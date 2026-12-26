@@ -249,6 +249,29 @@ const jumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(jumpStartRequest, 'AutoWorks', 'jump-start language must route dead-vehicle battery requests to AutoWorks');
 
+
+const onsiteJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Onsite Jump Test',
+  company: 'Driver',
+  email: 'onsite-jump@example.invalid',
+  title: 'Jump start onsite',
+  body: 'My battery is dead and I need a jump start onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteJumpStartRequest, 'AutoWorks', 'onsite dispatch language must not outrank a dead-battery jump-start request');
+
+const engineJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Engine Jump Test',
+  company: 'Driver',
+  email: 'engine-jump@example.invalid',
+  title: 'Jump-start engine',
+  body: 'Please jump-start the engine. The battery is dead.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(engineJumpStartRequest, 'AutoWorks', 'engine jump-start objects must route to AutoWorks when battery context follows');
+
 const metaphoricalJumpStartRequest = classifyRevenueIntake({
   source: 'website_dispatch_form',
   fullName: 'Network Rollout Test',
