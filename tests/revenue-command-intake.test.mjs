@@ -576,6 +576,18 @@ const governmentSellerPortalApplication = classifyRevenueIntake({
 });
 assert.equal(governmentSellerPortalApplication, 'Procurement', 'government seller portal applications must create procurement targets');
 
+
+const onsiteTruckFuelSystemRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Fuel System Test',
+  company: 'Driver',
+  email: 'truck-fuel-system@example.invalid',
+  title: 'Onsite truck repair',
+  body: 'The truck fuel system is down and needs repair onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteTruckFuelSystemRepair, 'AutoWorks', 'mechanical fuel-system failures must not be treated as digital outages');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

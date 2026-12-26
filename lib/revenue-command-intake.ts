@@ -192,8 +192,9 @@ function hasGovernmentPurchasingIntent(value: string): boolean {
 }
 
 function hasDigitalOutageContext(value: string): boolean {
-  return /\b(?:portal|application|website|system)\b[\s\S]{0,40}\b(?:down|outage|offline|not working)\b/.test(value)
-    || /\b(?:down|outage|offline)\b[\s\S]{0,40}\b(?:portal|application|website|system)\b/.test(value);
+  const digitalTarget = '(?:portal|application|website|software|platform|(?:computer|server|network|it)\\s+system)';
+  return new RegExp(`\\b${digitalTarget}\\b[\\s\\S]{0,40}\\b(?:down|outage|offline|not working)\\b`).test(value)
+    || new RegExp(`\\b(?:down|outage|offline)\\b[\\s\\S]{0,40}\\b${digitalTarget}\\b`).test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
