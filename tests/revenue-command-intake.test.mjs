@@ -98,6 +98,578 @@ const product = buildRevenueIntakeProof({
 assert.equal(product.lane, 'Product / Affiliate');
 assert.ok(product.databaseReadyWrites.some((write) => write.table === 'products'));
 
+
+const generatedIdentifierWithBid = buildRevenueIntakeProof({
+  source: 'website_dispatch_form',
+  fullName: 'Recovery Test',
+  company: 'Test',
+  email: 'recovery@example.invalid',
+  title: '[AH-01BIDXXXXXXXXXXXXXXXXXXXXX] Smart Hands — Phoenix',
+  body: 'Isolated recovery verification.',
+  serviceType: 'Smart Hands',
+  submittedAt: '2026-06-18T12:00:00.000Z'
+});
+assert.equal(generatedIdentifierWithBid.lane, 'Dispatch', 'letters inside generated identifiers must not trigger procurement keyword routing');
+
+const lexicalBid = classifyRevenueIntake({
+  source: 'test_procurement',
+  fullName: 'Procurement Test',
+  company: 'Vendor Target',
+  email: 'proc@example.invalid',
+  title: 'Bid review',
+  body: 'Review this bid before submission.',
+  serviceType: 'Procurement review'
+});
+assert.equal(lexicalBid, 'Procurement', 'a real standalone bid mention still routes to procurement');
+
+
+const onsiteVendorCoordination = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Coordination Test',
+  company: 'Client Site',
+  email: 'onsite@example.invalid',
+  title: 'Onsite smart hands vendor coordination',
+  body: 'Need a field technician at the client site to coordinate network equipment with the ISP vendor.',
+  serviceType: 'Smart Hands'
+});
+assert.equal(onsiteVendorCoordination, 'Dispatch', 'a vendor mention must not outrank explicit onsite dispatch work');
+
+const pluralPrinterRouting = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Printer Routing Test',
+  company: 'Client Site',
+  email: 'printer@example.invalid',
+  title: 'Help with printers',
+  body: 'The printers need a better path.',
+  serviceType: ''
+});
+assert.equal(pluralPrinterRouting, 'Dispatch', 'plural printer language must still route as dispatch work');
+
+
+const upsBatteryItRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'UPS Test',
+  company: 'Client Site',
+  email: 'ups@example.invalid',
+  title: 'Replace UPS batteries onsite',
+  body: 'Two UPS batteries are failing in the network closet.',
+  serviceType: 'Network / server / infrastructure'
+});
+assert.equal(upsBatteryItRequest, 'Dispatch', 'selected IT infrastructure service must outweigh battery terminology for UPS work');
+
+const downedPortalItRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Portal Test',
+  company: 'Client Site',
+  email: 'portal-down@example.invalid',
+  title: 'Customer portal is down',
+  body: 'Staff cannot reach the customer portal; investigate the managed network and server.',
+  serviceType: 'Managed IT / recurring support'
+});
+assert.equal(downedPortalItRequest, 'Dispatch', 'selected managed IT service must outweigh portal terminology for a downed customer portal');
+
+const vendorSetupPaperwork = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Setup Test',
+  company: 'Client Site',
+  email: 'vendor-setup@example.invalid',
+  title: 'Vendor setup paperwork',
+  body: 'Please complete our vendor setup paperwork for approval review.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(vendorSetupPaperwork, 'Procurement', 'vendor setup paperwork must create a procurement review target when no operational service is selected');
+
+
+const onsiteVendorVisit = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Visit Test',
+  company: 'Client Site',
+  email: 'vendor-visit@example.invalid',
+  title: 'Send someone onsite to meet our ISP vendor',
+  body: 'Need a person onsite to meet the ISP vendor and confirm the equipment handoff.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteVendorVisit, 'Dispatch', 'an onsite vendor visit must remain dispatch work even when it mentions a vendor');
+
+const technicalRfq = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'RFQ Test',
+  company: 'Retail Client',
+  email: 'rfq@example.invalid',
+  title: 'RFQ for retail network rollout',
+  body: 'Please review this RFQ for a retail network rollout project.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(technicalRfq, 'Procurement', 'an explicit RFQ must remain procurement even when the project is technical');
+
+
+const unselectedUpsBatteryRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Unselected UPS Test',
+  company: 'Client Site',
+  email: 'unselected-ups@example.invalid',
+  title: 'Replace UPS batteries',
+  body: 'The UPS batteries are failing and need replacement.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(unselectedUpsBatteryRequest, 'Dispatch', 'UPS power equipment must not become automotive work merely because it mentions batteries');
+
+const productPickup = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Pickup Test',
+  company: 'Storage Client',
+  email: 'pickup@example.invalid',
+  title: 'Pickup products',
+  body: 'Need someone to pick up products from the office.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(productPickup, 'Hauling', 'physical pickup and haul-out language must not become a draft product lane');
+
+
+const printerRepairPickup = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Printer Pickup Test',
+  company: 'Client Site',
+  email: 'printer-pickup@example.invalid',
+  title: 'Pick up printer for repair',
+  body: 'Pick up the printer, diagnose it and return it after repair.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(printerRepairPickup, 'Dispatch', 'pickup language must not outrank explicit printer repair work');
+
+
+const jumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Jump Start Test',
+  company: 'Driver',
+  email: 'jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'My battery is dead and I need a jump start.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(jumpStartRequest, 'AutoWorks', 'jump-start language must route dead-vehicle battery requests to AutoWorks');
+
+
+const onsiteJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Onsite Jump Test',
+  company: 'Driver',
+  email: 'onsite-jump@example.invalid',
+  title: 'Jump start onsite',
+  body: 'My battery is dead and I need a jump start onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteJumpStartRequest, 'AutoWorks', 'onsite dispatch language must not outrank a dead-battery jump-start request');
+
+const engineJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Engine Jump Test',
+  company: 'Driver',
+  email: 'engine-jump@example.invalid',
+  title: 'Jump-start engine',
+  body: 'Please jump-start the engine. The battery is dead.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(engineJumpStartRequest, 'AutoWorks', 'engine jump-start objects must route to AutoWorks when battery context follows');
+
+
+const generatorJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Generator Jump Test',
+  company: 'Facility',
+  email: 'generator-jump@example.invalid',
+  title: 'Jump-start backup generator',
+  body: 'Please jump-start the backup generator engine.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(generatorJumpStartRequest, 'AI lead capture', 'stationary generator engines must not create vehicle records');
+
+const badgeReaderJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Badge Reader Jump Test',
+  company: 'Facility',
+  email: 'badge-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'Onsite badge-reader restart for the access-control panel.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(badgeReaderJumpStartRequest, 'Dispatch', 'IT equipment context must reject metaphorical jump-start requests as automotive work');
+
+const metaphoricalJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Network Rollout Test',
+  company: 'Retail Group',
+  email: 'network-jump@example.invalid',
+  title: 'Jump-start network rollout',
+  body: 'We need help jump-starting a wireless network rollout across two offices.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(metaphoricalJumpStartRequest, 'Dispatch', 'metaphorical jump-start language without vehicle context must remain Dispatch');
+
+const plainJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Plain Jump Start Test',
+  company: 'Driver',
+  email: 'plain-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'I need a jump start today.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(plainJumpStartRequest, 'AutoWorks', 'a standalone jump-start request implies automotive service');
+
+const multilineBatteryJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Battery Line Test',
+  company: 'Driver',
+  email: 'battery-line@example.invalid',
+  title: 'Dead battery',
+  body: 'My battery is dead.\nI need a jump start today.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(multilineBatteryJumpStartRequest, 'AutoWorks', 'dead-battery context on a preceding line must route jump-start requests to AutoWorks');
+
+
+for (const [name, title, body, expected] of [
+  ['onsite junk cleanout', 'Onsite junk cleanout', 'Need an onsite junk cleanout this week.', 'Hauling'],
+  ['digital download project', 'Digital download project', 'Need help with a digital download project.', 'Product / Affiliate']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must outrank generic onsite/project dispatch words`);
+}
+
+const upsNetworkJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'UPS Network Test',
+  company: 'Retail Group',
+  email: 'ups-network@example.invalid',
+  title: 'Replace UPS battery',
+  body: 'Replace the UPS battery and jumpstart the network rollout.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(upsNetworkJumpStartRequest, 'Dispatch', 'UPS battery work and network-rollout jumpstart language must remain Dispatch');
+
+for (const [name, title, body] of [
+  ['POS upgrade', 'POS upgrade project', 'Need a jump start on our POS upgrade project.'],
+  ['database migration', 'Database migration', 'Need onsite help to jump-start the database engine migration.'],
+  ['charging system', 'Jump-start needed', 'Jump-start the dead battery and check the charging system.']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Context Test',
+    email: 'context@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, name === 'charging system' ? 'AutoWorks' : 'Dispatch', `${name} must route by domain context`);
+}
+
+
+
+const truckBrakeTrailerRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Brake Test',
+  company: 'Driver',
+  email: 'truck-brake@example.invalid',
+  title: 'Truck brake repair',
+  body: 'The truck needs brake repairs. I use it for towing a trailer.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(truckBrakeTrailerRepair, 'AutoWorks', 'trailer mentions must not turn vehicle brake repair into hauling work');
+
+const scannerChargingSystemRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Scanner Charging Test',
+  company: 'Retail Client',
+  email: 'scanner-charging@example.invalid',
+  title: 'Scanner charging-system repair',
+  body: 'Need charging-system repairs for handheld barcode scanners.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(scannerChargingSystemRepair, 'Dispatch', 'electronics charging-system repairs must not become automotive work without vehicle context');
+
+
+const obdAlternatorRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'OBD Alternator Test',
+  company: 'Driver',
+  email: 'obd-alternator@example.invalid',
+  title: 'Alternator repair',
+  body: 'Please repair the alternator. I have an OBD scanner report.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(obdAlternatorRepair, 'AutoWorks', 'OBD scanner reports must reinforce rather than obscure automotive repair intent');
+
+
+for (const [name, title, body, expected] of [
+  ['handheld scanner charging fault', 'Handheld scanner charging-system repair', 'Need charging-system repairs for handheld scanners.', 'Dispatch'],
+  ['plain scanner fault', 'Scanner fault', 'The scanner faults during checkout and needs repair.', 'Dispatch'],
+  ['UPS jump-start fault', 'Need a jump start', 'The UPS has a dead battery and needs a jump start.', 'Dispatch'],
+  ['utility trailer move', 'Move utility trailer', 'Need someone to move a utility trailer across the lot.', 'Hauling'],
+  ['badge reader parking landmark', 'Need a jump start', 'My car is parked by the badge reader in the garage.', 'AutoWorks'],
+  ['badge reader standalone landmark', 'Need a jump start', 'I am parked next to the badge reader and need a jump start today.', 'AutoWorks'],
+  ['server room parking landmark', 'Need a jump start', 'My car is parked outside the server room.', 'AutoWorks'],
+  ['handheld scanner diagnostic tool', 'Alternator diagnostic', 'Diagnose the alternator using a handheld scanner.', 'AutoWorks'],
+  ['tow utility trailer', 'Tow utility trailer', 'Need someone to tow a utility trailer today.', 'Hauling']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'routing-review@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route by the object receiving service rather than incidental nouns`);
+}
+
+
+for (const [name, title, body, expected] of [
+  ['UPS Store landmark', 'Need a jump start', 'I am at the UPS Store. My battery is dead.', 'AutoWorks'],
+  ['badge reader not working', 'Badge reader is not working', 'Please repair it.', 'Dispatch'],
+  ['access control stopped working', 'Access control system stopped working', 'Please send help.', 'Dispatch'],
+  ['POS system service target', 'Need a jump start', 'The POS system is down and needs a restart.', 'Dispatch'],
+  ['working badge reader mention', 'Badge reader is working', 'No service is needed today.', 'AI lead capture']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'target-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must distinguish equipment service targets from landmarks and brands`);
+}
+
+
+for (const [name, title, body, expected] of [
+  ['server room dead-battery landmark', 'Need a jump start', 'My battery is dead. I am onsite by the server room.', 'AutoWorks'],
+  ['old printer haul away', 'Haul away old printer', "Haul away a retail store's old printer.", 'Hauling'],
+  ['separate network deployment', 'Need a jump start', 'We are deploying a new network for the office next week.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'service-action@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must prioritize the requested service action over incidental location or equipment nouns`);
+}
+
+
+const governmentProductPortal = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Product Portal Test',
+  company: 'Vendor Target',
+  email: 'government-products@example.invalid',
+  title: 'Register products on government purchasing portal',
+  body: 'Please help register our products on the government purchasing portal.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentProductPortal, 'Procurement', 'government purchasing portal registrations must create procurement targets rather than product drafts');
+
+
+const governmentOfficeNetworkOutage = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Network Test',
+  company: 'Government Office',
+  email: 'government-network@example.invalid',
+  title: 'Government office network outage',
+  body: 'The network is down and our normal repair vendor is unavailable.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentOfficeNetworkOutage, 'Dispatch', 'a government office repair-vendor mention must not become purchasing intent');
+
+
+for (const [name, title, body, expected] of [
+  ['database dump restore', 'Onsite database restore', 'Restore the database dump on the onsite server.', 'Dispatch'],
+  ['debris dump run', 'Need a dump run', 'Need a dump run for construction debris.', 'Hauling'],
+  ['dump truck repair', 'Dump truck repair', 'The dump truck needs repair.', 'AutoWorks'],
+  ['server rack disposal', 'Dispose of server racks', 'Please dump server racks and old equipment.', 'Hauling'],
+  ['dump truck debris removal', 'Need a dump truck', 'Need a dump truck to remove debris.', 'Hauling'],
+  ['server crash dump analysis', 'Analyze server crash dump', 'Analyze the crash dump from our server.', 'Dispatch'],
+  ['dump truck load power repair', 'Dump truck loses power', 'The dump truck loses power under load and needs repair.', 'AutoWorks'],
+  ['dump truck delivery', 'Need a dump truck delivery', 'Need a dump truck to deliver a load of gravel.', 'Hauling'],
+  ['dump truck repair before delivery', 'Dump truck repair', 'The dump truck needs repair before an upcoming delivery.', 'AutoWorks'],
+  ['dump truck debris service delivery', 'Dump truck delivery', 'Need a dump truck to deliver debris removal service.', 'Hauling']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'dump-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must distinguish data exports from disposal hauling`);
+}
+
+
+for (const [name, title, expected] of [
+  ['badge reader shorthand fault', 'Badge reader not working', 'Dispatch'],
+  ['plural access control panels down', 'Access control panels are down', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Facility',
+    email: 'access-routing@example.invalid',
+    title,
+    body: 'Please send help.',
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must create dispatch work`);
+}
+
+
+const governmentVendorPortalProducts = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Vendor Portal Test',
+  company: 'Vendor Target',
+  email: 'government-vendor-portal@example.invalid',
+  title: 'List products on government vendor portal',
+  body: 'Please help us list our products on the government vendor portal.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentVendorPortalProducts, 'Procurement', 'government vendor portal product enrollment must create a procurement target');
+
+
+for (const [name, title, body, expected] of [
+  ['government vendor portal outage', 'Government vendor portal outage', 'The government vendor portal is down; please repair network access.', 'Dispatch'],
+  ['government application portal outage', 'Government application portal outage', 'The government application portal is down and staff cannot work.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Government Office',
+    email: 'government-outage@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must remain operational dispatch work rather than procurement`);
+}
+
+
+const governmentSellerPortalApplication = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Seller Application Test',
+  company: 'Seller',
+  email: 'government-seller@example.invalid',
+  title: 'Apply through government portal',
+  body: 'Please help us apply through the government portal to sell our products.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentSellerPortalApplication, 'Procurement', 'government seller portal applications must create procurement targets');
+
+
+const onsiteTruckFuelSystemRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Fuel System Test',
+  company: 'Driver',
+  email: 'truck-fuel-system@example.invalid',
+  title: 'Onsite truck repair',
+  body: 'The truck fuel system is down and needs repair onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteTruckFuelSystemRepair, 'AutoWorks', 'mechanical fuel-system failures must not be treated as digital outages');
+
+
+for (const [name, title, body, expected] of [
+  ['government permit portal outage', 'Government portal outage', 'Users cannot apply for permits because the government portal is down.', 'Dispatch'],
+  ['point-of-sale outage', 'Point-of-sale system is down', 'The point-of-sale system is down and checkout is stopped.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'digital-outage@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route as operational dispatch work`);
+}
+
+
+const truckLiftPlatformRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Truck Lift Platform Test',
+  company: 'Driver',
+  email: 'truck-lift-platform@example.invalid',
+  title: 'Onsite truck repair',
+  body: 'The truck lift platform is stuck down and needs repair onsite.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(truckLiftPlatformRepair, 'AutoWorks', 'mechanical lift platforms must not be treated as digital platforms');
+
+
+const vehicleAtServerRoomProject = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Server Room Project Jump Test',
+  company: 'Driver',
+  email: 'server-room-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'My car is in the server room project parking area.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(vehicleAtServerRoomProject, 'AutoWorks', 'a vehicle object must not lose to later parking or project landmarks');
+
+
+for (const [name, title, body, expected] of [
+  ['dumpster for server racks', 'Need a dumpster', 'Need a dumpster for old server racks.', 'Hauling'],
+  ['badge reader will not charge', 'Badge reader wont charge', 'Please help.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Facility',
+    email: 'equipment-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route by physical disposal or equipment fault intent`);
+}
+
+const pluralQuoteScore = scoreRevenueIntake({
+  source: 'test',
+  fullName: 'Quote Test',
+  company: 'Client Site',
+  email: 'quote@example.invalid',
+  title: 'Urgent onsite quotes for smart hands',
+  body: 'Need service today.',
+  serviceType: 'Smart Hands'
+}, 'Dispatch');
+assert.equal(pluralQuoteScore.priority, 'P0', 'plural quote language must retain the revenue cue');
+
+const currencyAmountScore = scoreRevenueIntake({
+  source: 'test',
+  fullName: 'Budget Test',
+  company: 'Client Site',
+  email: 'budget@example.invalid',
+  title: 'Urgent managed IT service',
+  body: 'Approved budget is $5000 and service is needed today.',
+  serviceType: 'Smart Hands'
+}, 'Dispatch');
+assert.equal(currencyAmountScore.priority, 'P0', 'currency amounts at or above $500 must retain the revenue cue');
+
 const score = scoreRevenueIntake({
   source: 'test',
   fullName: 'Score Test',

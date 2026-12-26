@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { buildWorkOrderRecords, matchTechniciansForWorkOrder, type WorkOrderInput } from '@/lib/field-operations';
-import { isInternalAuthorized } from '@/lib/internal-auth';
+import { isInternalAuthorized, isOperatorAuthorized } from '@/lib/internal-auth';
 import { getCanonicalStore } from '@/lib/canonical-store';
 import { buildFollowUpRecord } from '@/lib/followups';
 
@@ -86,6 +86,9 @@ export async function POST(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
   }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
+  }
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const input = inputFromBody(body);
@@ -135,6 +138,9 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
+  }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
   const url = new URL(request.url);

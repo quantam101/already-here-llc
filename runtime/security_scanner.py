@@ -55,6 +55,10 @@ ENV_LOOKUP_PREFIXES: Tuple[str, ...] = (
     "process.env", "Deno.env", "Bun.env", "import.meta.env",
 )
 
+SOURCE_CODE_EXTENSIONS: FrozenSet[str] = frozenset({
+    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py"
+})
+
 
 @dataclass(frozen=True)
 class ScanFinding:
@@ -76,7 +80,11 @@ def _is_placeholder_or_safe_reference(value: str) -> bool:
     return False
 
 
-def _pattern_match(text: str, pattern: re.Pattern[str]) -> bool:
+def _is_identifier_reference(value: str) -> bool:
+    return re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*", value) is not None
+
+
+def _pattern_match(text: str, pattern: re.Pattern[str], source_code: bool) -> bool:
     match = pattern.search(text)
     if not match:
         return False
@@ -86,11 +94,18 @@ def _pattern_match(text: str, pattern: re.Pattern[str]) -> bool:
         value = match.group(1) or ""
         if _is_placeholder_or_safe_reference(value):
             return False
+        # In JavaScript/Python an unquoted identifier is a reference, not a
+        # hard-coded literal. The literal assignment itself remains scannable.
+        assignment = match.group(0)
+        value_start = assignment.rfind(value)
+        value_prefix = assignment[value_start - 1] if value_start > 0 else ""
+        if source_code and value_prefix not in ("'", '"') and _is_identifier_reference(value):
+            return False
     return True
 
 
-def scan_text(text: str) -> Tuple[str, ...]:
-    return tuple(pattern.pattern for pattern in SECRET_PATTERNS if _pattern_match(text, pattern))
+def scan_text(text: str, source_code: bool = True) -> Tuple[str, ...]:
+    return tuple(pattern.pattern for pattern in SECRET_PATTERNS if _pattern_match(text, pattern, source_code))
 
 
 def _is_scannable(path: Path) -> bool:
@@ -121,6 +136,6 @@ def scan_repo(root: str = ".") -> List[ScanFinding]:
         ScanFinding(path=str(file_path), markers=markers)
         for file_path in Path(root).rglob("*")
         if _is_scannable(file_path)
-        for markers in (scan_text(_read_safe(file_path)),)
+        for markers in (scan_text(_read_safe(file_path), source_code=file_path.suffix.lower() in SOURCE_CODE_EXTENSIONS),)
         if markers
     ]

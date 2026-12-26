@@ -113,6 +113,24 @@ resetLevel4RuntimeForTests();
   assert.equal(snapshot.degradedQueuedCount >= 1, true);
   assert.equal(snapshot.committedCount >= 1, true);
   assert.equal(typeof snapshot.providers.resend, 'string');
+
+  const { GET: runtimeStatusGet } = await import('../app/api/runtime/status/route.ts');
+  const runtimeResponse = await runtimeStatusGet();
+  const runtimeBody = await runtimeResponse.json();
+  assert.equal(runtimeResponse.status, 200);
+  assert.equal(runtimeBody.status, 'degraded');
+  assert.equal(runtimeBody.queueDepth, snapshot.queueDepth);
+  assert.equal(runtimeBody.deadLetterDepth, snapshot.deadLetterDepth);
+  assert.ok(runtimeBody.recentEvents.length > 0);
+  assert.equal(runtimeBody.recentEvents[0].payload, undefined);
+
+  const { GET: healthGet } = await import('../app/api/health/route.ts');
+  const healthResponse = await healthGet();
+  const healthBody = await healthResponse.json();
+  assert.equal(healthResponse.status, 200);
+  assert.equal(healthBody.status, 'degraded');
+  assert.equal(healthBody.level4.queueDepth, snapshot.queueDepth);
+  assert.equal(healthBody.level4.committedCount, snapshot.committedCount);
 }
 
 console.log('level4 resiliency runtime tests passed');

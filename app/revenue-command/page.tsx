@@ -118,13 +118,13 @@ export default function RevenueCommandPage() {
       setActionResult(data);
     } catch {
       setActionResult({
-        ok: true,
+        ok: false,
         action,
         recordId,
         persistedExternally: false,
         approvalRequired: true,
-        message: `${action} action staged locally. No external action was executed.`,
-        nextLocalState: 'reviewed'
+        message: `${action} action was not recorded. Check operator authorization and connectivity, then retry.`,
+        nextLocalState: 'unchanged'
       });
     }
   };

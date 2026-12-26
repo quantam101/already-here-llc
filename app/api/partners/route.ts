@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCanonicalStore } from '@/lib/canonical-store';
 import { buildPartnerWrites, isValidReferralCode, normalizePartnerType, type PartnerRecord } from '@/lib/referral';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const runtime = 'nodejs';
 
@@ -97,6 +98,9 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const status = asString(url.searchParams.get('status') ?? '', 20) || 'approved';
+  if (status !== 'approved' && !isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
+  }
   const records = await getCanonicalStore().queryTable('partners', 1000);
   const partners = records
     .filter((r) => !status || r.status === status)

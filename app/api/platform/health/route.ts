@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { buildSystemHealthSummary, querySystemHealthSignals, recordSystemHealthSignal } from '@/lib/system-health';
-import { extractInternalApiKey, isInternalApiKeyValid } from '@/lib/internal-auth';
+import { extractInternalApiKey, isInternalApiKeyValid, isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
   const [summary, signals] = await Promise.all([buildSystemHealthSummary(), querySystemHealthSignals(100)]);
   return NextResponse.json({ ok: true, summary, signals });
 }

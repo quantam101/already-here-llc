@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { decideRoute, isAuthorizedBasic } from './lib/route-policy';
+import { decideRoute, isAuthorizedBasic, OPS_PORTAL_AUTH_REALM } from './lib/route-policy';
 
 function applySecurityHeaders(response: NextResponse) {
   // Keep the default policy restrictive while explicitly allowing the two
@@ -48,8 +48,8 @@ export function proxy(request: NextRequest) {
   }
 
   if (decision.kind === 'protected') {
-    const password = process.env.OPS_PORTAL_PASSWORD ?? '';
-    const user = process.env.OPS_PORTAL_USER || 'ops';
+    const password = process.env.OPS_PORTAL_PASSWORD?.trim() ?? '';
+    const user = process.env.OPS_PORTAL_USER?.trim() || 'ops';
 
     // Fail closed: with no password configured, internal views do not exist.
     if (!password) {
@@ -59,7 +59,7 @@ export function proxy(request: NextRequest) {
     if (!isAuthorizedBasic(request.headers.get('authorization'), user, password)) {
       const challenge = new NextResponse('Authentication required', {
         status: 401,
-        headers: { 'WWW-Authenticate': 'Basic realm="Already Here Operations", charset="UTF-8"' }
+        headers: { 'WWW-Authenticate': `Basic realm="${OPS_PORTAL_AUTH_REALM}", charset="UTF-8"` }
       });
       return applySecurityHeaders(markPrivate(challenge));
     }
