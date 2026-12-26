@@ -170,10 +170,16 @@ function hasPhysicalPickupIntent(value: string): boolean {
 function hasHaulingDumpIntent(value: string): boolean {
   for (const match of value.matchAll(/\bdumps?\b/g)) {
     const index = match.index || 0;
-    const after = value.slice(index + match[0].length, index + match[0].length + 16);
-    if (/^\s+truck\b/.test(after)) continue;
-    const context = value.slice(Math.max(0, index - 40), index + match[0].length + 40);
-    if (/\b(?:database|data|memory|log|logs|sql|backup|server)\b/.test(context)) continue;
+    const after = value.slice(index + match[0].length, index + match[0].length + 40);
+    const before = value.slice(Math.max(0, index - 32), index);
+    if (/^\s+(?:the\s+)?(?:server\s+)?(?:racks?|equipment|hardware|debris|junk)\b/.test(after)) return true;
+    if (/^\s+truck\b/.test(after)) {
+      const truckContext = value.slice(Math.max(0, index - 40), index + match[0].length + 80);
+      if (!/\b(?:debris|junk|remove|removal|dispose|disposal|haul|hauling|cleanout|cargo|load)\b/.test(truckContext)) continue;
+      return true;
+    }
+    if (/(?:database|data|memory|logs?|sql|backup|server)\s+$/.test(before)) continue;
+    if (/^\s+(?:the\s+)?(?:database|data|memory|logs?|sql|backup|server)\b/.test(after)) continue;
     return true;
   }
   return false;

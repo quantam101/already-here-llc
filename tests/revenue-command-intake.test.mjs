@@ -499,7 +499,9 @@ assert.equal(governmentOfficeNetworkOutage, 'Dispatch', 'a government office rep
 for (const [name, title, body, expected] of [
   ['database dump restore', 'Onsite database restore', 'Restore the database dump on the onsite server.', 'Dispatch'],
   ['debris dump run', 'Need a dump run', 'Need a dump run for construction debris.', 'Hauling'],
-  ['dump truck repair', 'Dump truck repair', 'The dump truck needs repair.', 'AutoWorks']
+  ['dump truck repair', 'Dump truck repair', 'The dump truck needs repair.', 'AutoWorks'],
+  ['server rack disposal', 'Dispose of server racks', 'Please dump server racks and old equipment.', 'Hauling'],
+  ['dump truck debris removal', 'Need a dump truck', 'Need a dump truck to remove debris.', 'Hauling']
 ]) {
   const lane = classifyRevenueIntake({
     source: 'website_dispatch_form',
