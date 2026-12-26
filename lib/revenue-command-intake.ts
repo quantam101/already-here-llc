@@ -175,10 +175,10 @@ function hasHaulingDumpIntent(value: string): boolean {
     if (/^\s+(?:the\s+)?(?:server\s+)?(?:racks?|equipment|hardware|debris|junk)\b/.test(after)) return true;
     if (/^\s+truck\b/.test(after)) {
       const truckContext = value.slice(Math.max(0, index - 40), index + match[0].length + 80);
-      if (!/\b(?:debris|junk|remove|removal|dispose|disposal|haul|hauling|cleanout|cargo|load)\b/.test(truckContext)) continue;
+      if (!/\b(?:debris|junk|remove|removal|dispose|disposal|haul|hauling|cleanout)\b/.test(truckContext)) continue;
       return true;
     }
-    if (/(?:database|data|memory|logs?|sql|backup|server)\s+$/.test(before)) continue;
+    if (/(?:database|data|memory|logs?|sql|backup|server|crash|core)\s+$/.test(before)) continue;
     if (/^\s+(?:the\s+)?(?:database|data|memory|logs?|sql|backup|server)\b/.test(after)) continue;
     return true;
   }
