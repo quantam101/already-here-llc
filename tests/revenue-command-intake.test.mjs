@@ -530,6 +530,18 @@ for (const [name, title, expected] of [
   assert.equal(lane, expected, `${name} must create dispatch work`);
 }
 
+
+const governmentVendorPortalProducts = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Vendor Portal Test',
+  company: 'Vendor Target',
+  email: 'government-vendor-portal@example.invalid',
+  title: 'List products on government vendor portal',
+  body: 'Please help us list our products on the government vendor portal.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentVendorPortalProducts, 'Procurement', 'government vendor portal product enrollment must create a procurement target');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

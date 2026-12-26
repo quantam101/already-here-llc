@@ -182,7 +182,8 @@ function hasHaulingDumpIntent(value: string): boolean {
 function hasGovernmentPurchasingIntent(value: string): boolean {
   if (!/\bgovernment\b/.test(value)) return false;
   if (/\b(?:purchasing|procurement)\b/.test(value)) return true;
-  return /\b(?:register|registered|registration)\b/.test(value) && /\bportal\b/.test(value);
+  if (/\bvendor\b/.test(value) && /\bportal\b/.test(value)) return true;
+  return /\b(?:register|registered|registration|enroll|enrolled|enrollment|list|listed|apply|application|onboard|onboarding)\b/.test(value) && /\bportal\b/.test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
