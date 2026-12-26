@@ -504,7 +504,8 @@ for (const [name, title, body, expected] of [
   ['dump truck debris removal', 'Need a dump truck', 'Need a dump truck to remove debris.', 'Hauling'],
   ['server crash dump analysis', 'Analyze server crash dump', 'Analyze the crash dump from our server.', 'Dispatch'],
   ['dump truck load power repair', 'Dump truck loses power', 'The dump truck loses power under load and needs repair.', 'AutoWorks'],
-  ['dump truck delivery', 'Need a dump truck delivery', 'Need a dump truck to deliver a load of gravel.', 'Hauling']
+  ['dump truck delivery', 'Need a dump truck delivery', 'Need a dump truck to deliver a load of gravel.', 'Hauling'],
+  ['dump truck repair before delivery', 'Dump truck repair', 'The dump truck needs repair before an upcoming delivery.', 'AutoWorks']
 ]) {
   const lane = classifyRevenueIntake({
     source: 'website_dispatch_form',
