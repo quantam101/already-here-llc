@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export default function Page() {
   const store = getEnterpriseStore();
   const stats = store.getStats();
-  const queue = store.getQueueByPriority().slice(0, 20);
+  const queue = store.getQueueByPriority().filter((item) => item.status === 'new').slice(0, 20);
 
   return (
     <main className="shell">
