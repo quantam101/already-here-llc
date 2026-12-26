@@ -588,6 +588,23 @@ const onsiteTruckFuelSystemRepair = classifyRevenueIntake({
 });
 assert.equal(onsiteTruckFuelSystemRepair, 'AutoWorks', 'mechanical fuel-system failures must not be treated as digital outages');
 
+
+for (const [name, title, body, expected] of [
+  ['government permit portal outage', 'Government portal outage', 'Users cannot apply for permits because the government portal is down.', 'Dispatch'],
+  ['point-of-sale outage', 'Point-of-sale system is down', 'The point-of-sale system is down and checkout is stopped.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'digital-outage@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route as operational dispatch work`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

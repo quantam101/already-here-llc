@@ -192,7 +192,7 @@ function hasGovernmentPurchasingIntent(value: string): boolean {
 }
 
 function hasDigitalOutageContext(value: string): boolean {
-  const digitalTarget = '(?:portal|application|website|software|platform|(?:computer|server|network|it)\\s+system)';
+  const digitalTarget = '(?:portals?|applications?|websites?|software|platform|point[\\s-]of[\\s-]sale(?:\\s+system)?|pos\\s+system|(?:computer|server|network|it)\\s+system)';
   return new RegExp(`\\b${digitalTarget}\\b[\\s\\S]{0,40}\\b(?:down|outage|offline|not working)\\b`).test(value)
     || new RegExp(`\\b(?:down|outage|offline)\\b[\\s\\S]{0,40}\\b${digitalTarget}\\b`).test(value);
 }
@@ -227,7 +227,8 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (serviceLane) return serviceLane;
 
   const content = `${input.title} ${input.body}`.toLowerCase();
-  if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding']) || hasGovernmentPurchasingIntent(content)) return 'Procurement';
+  const digitalOutage = hasDigitalOutageContext(content);
+  if (!digitalOutage && (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding']) || hasGovernmentPurchasingIntent(content))) return 'Procurement';
 
   const strongVehicleEvidence = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start', 'obd']);
   const poweredEquipmentEvidence = hasUpsPowerContext(content) || hasScannerEquipmentContext(content) || containsTerm(content, 'generator');
@@ -243,7 +244,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (hasUpsPowerContext(content)) dispatchScore += 5;
   if (hasScannerEquipmentContext(content)) dispatchScore += 5;
   if (hasAccessControlServiceTarget(content)) dispatchScore += 5;
-  if (hasDigitalOutageContext(content)) dispatchScore += 5;
+  if (digitalOutage) dispatchScore += 5;
   if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade', 'deployment'])) dispatchScore += 2;
 
   let haulingScore = 0;
