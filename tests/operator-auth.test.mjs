@@ -28,6 +28,34 @@ assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', { hea
 assert.equal(isOperatorAuthorized(new Request('http://localhost/operator')), false);
 assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', { headers: { authorization: 'Bearer wrong' } })), false);
 
+const sameOriginPost = new Request('http://localhost/operator', {
+  method: 'POST',
+  headers: {
+    authorization: basic,
+    origin: 'http://localhost',
+    'content-type': 'application/json'
+  },
+  body: '{}'
+});
+assert.equal(isOperatorAuthorized(sameOriginPost), true);
+
+for (const headers of [
+  { authorization: basic, origin: 'https://evil.example', 'content-type': 'application/json' },
+  { authorization: basic, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' },
+  { authorization: basic, 'content-type': 'application/x-www-form-urlencoded' }
+]) {
+  assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', {
+    method: 'POST',
+    headers,
+    body: '{}'
+  })), false);
+}
+
+assert.equal(isOperatorAuthorized(new Request('http://localhost/operator', {
+  method: 'GET',
+  headers: { authorization: basic, origin: 'https://evil.example' }
+})), true, 'read-only operator requests are not write CSRF blocked');
+
 const { POST: smsPost } = await import('../app/api/sms/route.ts');
 const smsPayload = JSON.stringify({ to: '6025550100', body: 'operator auth test' });
 const anonymousSms = await smsPost(new Request('http://localhost/api/sms', {

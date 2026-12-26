@@ -51,6 +51,27 @@ export function isOpsPortalAuthorized(request: Request): boolean {
  * protected operator pages; automation uses the internal/admin Bearer or API
  * key. No operator route is implicitly public when secrets are missing.
  */
+function isUnsafeBrowserBasicWrite(request: Request): boolean {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method.toUpperCase())) return false;
+
+  const fetchSite = request.headers.get('sec-fetch-site')?.toLowerCase();
+  if (fetchSite === 'cross-site') return true;
+
+  const origin = request.headers.get('origin');
+  if (origin) {
+    try {
+      if (new URL(origin).origin !== new URL(request.url).origin) return true;
+    } catch {
+      return true;
+    }
+  }
+
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  return !contentType.startsWith('application/json');
+}
+
 export function isOperatorAuthorized(request: Request): boolean {
-  return isOpsPortalAuthorized(request) || isInternalAuthorized(request);
+  if (isInternalAuthorized(request)) return true;
+  if (!isOpsPortalAuthorized(request)) return false;
+  return !isUnsafeBrowserBasicWrite(request);
 }
