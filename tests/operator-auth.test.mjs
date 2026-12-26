@@ -71,6 +71,12 @@ const operatorSms = await smsPost(new Request('http://localhost/api/sms', {
 }));
 assert.equal(operatorSms.status, 503, 'authorized SMS reaches provider configuration check');
 
+
+const { GET: codexGet } = await import('../app/api/codex/route.ts');
+const anonymousCodex = await codexGet(new Request('http://localhost/api/codex'));
+assert.equal(anonymousCodex.status, 401);
+assert.match(anonymousCodex.headers.get('www-authenticate') || '', /^Basic realm="Already Here Operations"/);
+
 const { POST: technicianMatchPost } = await import('../app/api/technician-match/route.ts');
 const anonymousMatch = await technicianMatchPost(new Request('http://localhost/api/technician-match', {
   method: 'POST',

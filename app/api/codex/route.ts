@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { queryCatchCorrectEvents, queryCodexEvents, recordCatchCorrectEvent, recordCodexEvent } from '@/lib/codex';
 import { isOperatorAuthorized } from '@/lib/internal-auth';
+import { OPS_PORTAL_AUTH_REALM } from '@/lib/route-policy';
 
 const codexSchema = z.object({
   source: z.string().min(1).max(200),
@@ -21,6 +22,13 @@ const catchCorrectSchema = z.object({
   relatedCodexId: z.string().max(100).optional(),
 });
 
+function unauthorized() {
+  return NextResponse.json(
+    { error: 'Unauthorized' },
+    { status: 401, headers: { 'WWW-Authenticate': `Basic realm="${OPS_PORTAL_AUTH_REALM}", charset="UTF-8"` } }
+  );
+}
+
 const postSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('codex') }).merge(codexSchema),
   z.object({ type: z.literal('catch-correct') }).merge(catchCorrectSchema),
@@ -28,7 +36,7 @@ const postSchema = z.discriminatedUnion('type', [
 
 export async function GET(request: Request) {
   if (!isOperatorAuthorized(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return unauthorized();
   }
   const { searchParams } = new URL(request.url);
   const limit = Math.min(parseInt(searchParams.get('limit') ?? '100', 10) || 100, 1000);
@@ -45,7 +53,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!isOperatorAuthorized(request)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return unauthorized();
   }
 
   const rawBody = await request.json().catch(() => ({}));
