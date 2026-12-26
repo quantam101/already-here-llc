@@ -55,8 +55,28 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function termPattern(term: string): string {
+  if (!/^[a-z]+(?: [a-z]+)*$/.test(term)) return escapeRegExp(term);
+  const words = term.split(' ');
+  const last = words.pop() || term;
+  const pluralInflection = /[^aeiou]y$/.test(last)
+    ? `${escapeRegExp(last.slice(0, -1))}(?:y|ies)`
+    : /(?:s|x|z|ch|sh)$/.test(last)
+      ? `${escapeRegExp(last)}(?:es)?`
+      : `${escapeRegExp(last)}(?:s)?`;
+  return [...words.map(escapeRegExp), pluralInflection].join('\\s+');
+}
+
 function containsTerm(value: string, term: string): boolean {
-  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(term)}([^a-z0-9]|$)`).test(value);
+  return new RegExp(`(^|[^a-z0-9])${termPattern(term)}([^a-z0-9]|$)`).test(value);
+}
+
+function hasCurrencyAmountAtLeast(value: string, minimum: number): boolean {
+  for (const match of value.matchAll(/\$\s*(\d[\d,]*(?:\.\d+)?)/g)) {
+    const amount = Number(match[1].replace(/,/g, ''));
+    if (amount >= minimum) return true;
+  }
+  return false;
 }
 
 function containsAnyTerm(value: string, terms: string[]): boolean {
@@ -67,9 +87,9 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   const value = text(input);
   if (containsAnyTerm(value, ['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks'])) return 'AutoWorks';
   if (containsAnyTerm(value, ['haul', 'hauling', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer'])) return 'Hauling';
-  if (containsAnyTerm(value, ['rfq', 'procurement', 'vendor', 'vendor registration', 'bid', 'portal', 'government'])) return 'Procurement';
+  if (containsAnyTerm(value, ['rfq', 'procurement', 'vendor registration', 'vendor application', 'vendor onboarding', 'bid', 'portal', 'government'])) return 'Procurement';
   if (containsAnyTerm(value, ['affiliate', 'product', 'products', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
-  if (containsAnyTerm(value, ['dispatch', 'network', 'printer', 'wireless', 'pos', 'smart hands', 'field', 'rollout', 'site', 'onsite'])) return 'Dispatch';
+  if (containsAnyTerm(value, ['dispatch', 'network', 'networking', 'printer', 'wireless', 'router', 'routing', 'pos', 'smart hands', 'field', 'rollout', 'site', 'onsite'])) return 'Dispatch';
   return 'AI lead capture';
 }
 
@@ -81,8 +101,8 @@ export function scoreRevenueIntake(input: RevenueIntakeInput, lane: IntakeLane):
   if (lane === 'Procurement') score += 15;
   const urgent = containsAnyTerm(value, ['urgent', 'today', 'same-day', 'by noon', 'asap']);
   if (urgent) score += 30;
-  if (containsAnyTerm(value, ['revenue', '$500', 'paid', 'quote', 'rfq', 'client', 'dispatch'])) score += 20;
-  if ((input.estimatedValueCents || 0) >= 50000 || value.includes('$500')) score += 25;
+  if (containsAnyTerm(value, ['revenue', 'paid', 'quote', 'rfq', 'client', 'dispatch']) || hasCurrencyAmountAtLeast(value, 500)) score += 20;
+  if ((input.estimatedValueCents || 0) >= 50000 || hasCurrencyAmountAtLeast(value, 500)) score += 25;
   if (urgent && score >= 85) return { priority: 'P0', score };
   if (score >= 55) return { priority: 'P1', score };
   return { priority: 'P2', score };

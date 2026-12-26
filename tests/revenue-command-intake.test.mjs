@@ -122,6 +122,51 @@ const lexicalBid = classifyRevenueIntake({
 });
 assert.equal(lexicalBid, 'Procurement', 'a real standalone bid mention still routes to procurement');
 
+
+const onsiteVendorCoordination = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Coordination Test',
+  company: 'Client Site',
+  email: 'onsite@example.invalid',
+  title: 'Onsite smart hands vendor coordination',
+  body: 'Need a field technician at the client site to coordinate network equipment with the ISP vendor.',
+  serviceType: 'Smart Hands'
+});
+assert.equal(onsiteVendorCoordination, 'Dispatch', 'a vendor mention must not outrank explicit onsite dispatch work');
+
+const pluralPrinterRouting = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Printer Routing Test',
+  company: 'Client Site',
+  email: 'printer@example.invalid',
+  title: 'Help with printers',
+  body: 'The printers need a better path.',
+  serviceType: ''
+});
+assert.equal(pluralPrinterRouting, 'Dispatch', 'plural printer language must still route as dispatch work');
+
+const pluralQuoteScore = scoreRevenueIntake({
+  source: 'test',
+  fullName: 'Quote Test',
+  company: 'Client Site',
+  email: 'quote@example.invalid',
+  title: 'Urgent onsite quotes for smart hands',
+  body: 'Need service today.',
+  serviceType: 'Smart Hands'
+}, 'Dispatch');
+assert.equal(pluralQuoteScore.priority, 'P0', 'plural quote language must retain the revenue cue');
+
+const currencyAmountScore = scoreRevenueIntake({
+  source: 'test',
+  fullName: 'Budget Test',
+  company: 'Client Site',
+  email: 'budget@example.invalid',
+  title: 'Urgent managed IT service',
+  body: 'Approved budget is $5000 and service is needed today.',
+  serviceType: 'Smart Hands'
+}, 'Dispatch');
+assert.equal(currencyAmountScore.priority, 'P0', 'currency amounts at or above $500 must retain the revenue cue');
+
 const score = scoreRevenueIntake({
   source: 'test',
   fullName: 'Score Test',
