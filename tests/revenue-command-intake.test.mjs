@@ -544,6 +544,23 @@ const governmentVendorPortalProducts = classifyRevenueIntake({
 });
 assert.equal(governmentVendorPortalProducts, 'Procurement', 'government vendor portal product enrollment must create a procurement target');
 
+
+for (const [name, title, body, expected] of [
+  ['government vendor portal outage', 'Government vendor portal outage', 'The government vendor portal is down; please repair network access.', 'Dispatch'],
+  ['government application portal outage', 'Government application portal outage', 'The government application portal is down and staff cannot work.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Government Office',
+    email: 'government-outage@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must remain operational dispatch work rather than procurement`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
