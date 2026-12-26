@@ -83,25 +83,78 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
   return terms.some((term) => containsTerm(value, term));
 }
 
+function hasUpsPowerContext(value: string): boolean {
+  for (const match of value.matchAll(/\bups\b/g)) {
+    const index = match.index || 0;
+    const context = value.slice(Math.max(0, index - 60), index + match[0].length + 80);
+    if (/\b(?:battery|batteries|power|fault|faults|failure|failures|charging|down|offline|dead|jump[\s-]*start)\b/.test(context)) return true;
+  }
+  return false;
+}
+
+function hasServiceTargetIntent(value: string, equipmentPattern: string): boolean {
+  const actionBeforeTarget = new RegExp(`\\b(?:repair|repairs|repairing|restart|restarting|replace|replacement|install|installation|configure|configuration|troubleshoot|troubleshooting|fix|fixing|service|servicing)\\s+(?:a|an|the|our|my)?\\s*${equipmentPattern}`);
+  const targetBeforeAction = new RegExp(`${equipmentPattern}\\s+(?:repair|repairs|repairing|restart|restarting|replacement|installation|configuration|troubleshooting|fault|faults|failure|failures|problem|problems|issue|issues)\\b`);
+  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are|won't|wont|not)\\s+)?(?:down|offline|dead|faulty|failing|working|charging)\\b`);
+  return actionBeforeTarget.test(value) || targetBeforeAction.test(value) || targetState.test(value);
+}
+
+function hasScannerEquipmentContext(value: string): boolean {
+  for (const match of value.matchAll(/\bscanners?\b/g)) {
+    const index = match.index || 0;
+    const context = value.slice(Math.max(0, index - 48), index + match[0].length + 48);
+    if (/\bobd\b/.test(context)) continue;
+    const before = value.slice(Math.max(0, index - 32), index);
+    if (/\b(?:using|with|via|through)\s+(?:(?:a|an|the|our|my)\s+)?(?:handheld\s+|barcode\s+|wireless\s+|portable\s+)?$/.test(before)) continue;
+    if (/\b(?:car|vehicle|truck|automotive|mechanic)\b/.test(context) && /\b(?:diagnostic|diagnostics|report|scan)\b/.test(context)) continue;
+    return true;
+  }
+  return false;
+}
+
+function hasAccessControlServiceTarget(value: string): boolean {
+  return hasServiceTargetIntent(value, '(?:badge[\\s-]*readers?|access[\\s-]*control(?:\\s+panel)?s?)');
+}
+
+function hasNonAutomotiveJumpStartEvidence(value: string): boolean {
+  return hasUpsPowerContext(value)
+    || hasScannerEquipmentContext(value)
+    || containsTerm(value, 'generator')
+    || hasAccessControlServiceTarget(value)
+    || hasServiceTargetIntent(value, '(?:networks?|servers?|routers?|computers?|printers?|pos\s+systems?|databases?)');
+}
+
 function hasAutomotiveJumpStartIntent(value: string): boolean {
   const jumpPattern = /jump[\s-]*start(?:ing|ed)?/g;
+  const upsPowerContext = hasUpsPowerContext(value);
   let sawStandaloneRequest = false;
   for (const match of value.matchAll(jumpPattern)) {
     const index = match.index || 0;
     const before = value.slice(Math.max(0, index - 80), index);
     const after = value.slice(index + match[0].length, index + match[0].length + 100);
     const objectClause = after.split(/[.!?,;:\n]/)[0] || '';
-    const nonAutomotiveObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(objectClause);
+    const nonAutomotiveObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|ups|scanners?|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(objectClause);
     const vehicleObject = /\b(?:car|vehicle|truck|battery|engine)\b/.test(objectClause);
-    const vehicleContext = /\b(?:car|vehicle|truck|dead\s+battery|battery)\b/.test(before);
+    const vehicleContext = /\b(?:car|vehicle|truck)\b/.test(before) || (!upsPowerContext && /\b(?:dead\s+battery|battery)\b/.test(before));
     if (nonAutomotiveObject) continue;
     if (vehicleObject || vehicleContext) return true;
     if (/\b(?:need|needs|needed|want|wants|wanted|request|requesting|for)\s+a\s+$/.test(before)) sawStandaloneRequest = true;
   }
   if (!sawStandaloneRequest) return false;
-  const nonAutomotiveContext = /\b(?:network|server|router|wireless|wifi|computer|printer|infrastructure|pos|database|ups|generator|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(value);
-  const explicitVehicleContext = /\b(?:car|vehicle|truck|automotive|mechanic|vin|no-start|dead\s+battery|obd)\b/.test(value);
-  return !nonAutomotiveContext || explicitVehicleContext;
+  const explicitVehicleContext = /\b(?:car|vehicle|truck|automotive|mechanic|vin|no-start|obd)\b/.test(value)
+    || (!upsPowerContext && /\bdead\s+battery\b/.test(value));
+  return !hasNonAutomotiveJumpStartEvidence(value) || explicitVehicleContext;
+}
+
+function hasHaulingTrailerIntent(value: string): boolean {
+  const action = '(?:move|moving|tow|towing|transport|transporting|haul|hauling|pick\\s*up|pickup|deliver|delivering|remove|removing|relocat\\w*)';
+  const trailer = '(?:utility\\s+|cargo\\s+|enclosed\\s+)?trailers?\\b';
+  return new RegExp(`\\b${action}\\s+(?:a|an|the|my|our|this|that)?\\s*${trailer}`).test(value)
+    || new RegExp(`\\b${trailer}\\s+(?:move|moving|transport|transportation|pickup|delivery|removal|relocation)\\b`).test(value);
+}
+
+function hasPhysicalPickupIntent(value: string): boolean {
+  return /\b(?:pick\s*up|pickup)\s+(?:the\s+|some\s+|our\s+)?(?:products?|items?|equipment|furniture|debris|junk|trailer|cargo|materials?)\b/.test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
@@ -135,17 +188,48 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
 
   const content = `${input.title} ${input.body}`.toLowerCase();
   if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
-  const strongVehicleContext = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start', 'obd', 'obd scanner']);
-  const dispatchContext = containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'barcode scanner', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'badge reader', 'badge-reader', 'access control', 'access-control', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'database', 'migration', 'upgrade']);
-  if (hasAutomotiveJumpStartIntent(content)) return 'AutoWorks';
-  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'storage cleanout', 'storage unit'])) return 'Hauling';
-  if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
-  if (strongVehicleContext) return 'AutoWorks';
-  if (dispatchContext) return 'Dispatch';
+
+  const strongVehicleEvidence = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start', 'obd']);
+  const poweredEquipmentEvidence = hasUpsPowerContext(content) || hasScannerEquipmentContext(content) || containsTerm(content, 'generator');
+  const vehicleComponentEvidence = containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling', 'charging system']) && (!poweredEquipmentEvidence || strongVehicleEvidence);
+  const automotiveJumpStart = hasAutomotiveJumpStartIntent(content);
+  let autoWorksScore = 0;
+  if (strongVehicleEvidence) autoWorksScore += 6;
+  if (automotiveJumpStart) autoWorksScore += 6;
+  if (vehicleComponentEvidence) autoWorksScore += 3;
+
+  let dispatchScore = 0;
+  if (containsAnyTerm(content, ['network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'database', 'smart hands', 'break-fix', 'managed it', 'it support', 'remote support'])) dispatchScore += 5;
+  if (hasUpsPowerContext(content)) dispatchScore += 5;
+  if (hasScannerEquipmentContext(content)) dispatchScore += 5;
+  if (hasAccessControlServiceTarget(content)) dispatchScore += 5;
+  if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade'])) dispatchScore += 2;
+
+  let haulingScore = 0;
+  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'storage cleanout'])) haulingScore += 6;
+  if (hasHaulingTrailerIntent(content)) haulingScore += 5;
+  if (hasPhysicalPickupIntent(content)) haulingScore += 4;
+  else if (containsAnyTerm(content, ['pickup', 'pick up'])) haulingScore += 3;
+  if (containsTerm(content, 'storage unit')) haulingScore += 3;
+  else if (containsTerm(content, 'storage')) haulingScore += 2;
+
+  let productScore = 0;
+  if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) productScore += 6;
+  if (containsAnyTerm(content, ['product', 'products'])) productScore += 3;
+
+  const laneScores: Array<[ClassifiedLane, number]> = [
+    ['Dispatch', dispatchScore],
+    ['AutoWorks', autoWorksScore],
+    ['Hauling', haulingScore],
+    ['Product / Affiliate', productScore]
+  ];
+  const bestScore = Math.max(...laneScores.map(([, score]) => score));
+  if (bestScore > 0) {
+    const winners = laneScores.filter(([, score]) => score === bestScore).map(([lane]) => lane);
+    if (winners.length === 1) return winners[0];
+    return 'AI lead capture';
+  }
   if (containsAnyTerm(content, ['vendor', 'portal', 'government'])) return 'Procurement';
-  if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling', 'charging system'])) return 'AutoWorks';
-  if (containsAnyTerm(content, ['pickup', 'storage'])) return 'Hauling';
-  if (containsAnyTerm(content, ['product', 'products'])) return 'Product / Affiliate';
   return 'AI lead capture';
 }
 

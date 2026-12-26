@@ -409,6 +409,30 @@ const obdAlternatorRepair = classifyRevenueIntake({
 });
 assert.equal(obdAlternatorRepair, 'AutoWorks', 'OBD scanner reports must reinforce rather than obscure automotive repair intent');
 
+
+for (const [name, title, body, expected] of [
+  ['handheld scanner charging fault', 'Handheld scanner charging-system repair', 'Need charging-system repairs for handheld scanners.', 'Dispatch'],
+  ['plain scanner fault', 'Scanner fault', 'The scanner faults during checkout and needs repair.', 'Dispatch'],
+  ['UPS jump-start fault', 'Need a jump start', 'The UPS has a dead battery and needs a jump start.', 'Dispatch'],
+  ['utility trailer move', 'Move utility trailer', 'Need someone to move a utility trailer across the lot.', 'Hauling'],
+  ['badge reader parking landmark', 'Need a jump start', 'My car is parked by the badge reader in the garage.', 'AutoWorks'],
+  ['badge reader standalone landmark', 'Need a jump start', 'I am parked next to the badge reader and need a jump start today.', 'AutoWorks'],
+  ['server room parking landmark', 'Need a jump start', 'My car is parked outside the server room.', 'AutoWorks'],
+  ['handheld scanner diagnostic tool', 'Alternator diagnostic', 'Diagnose the alternator using a handheld scanner.', 'AutoWorks'],
+  ['tow utility trailer', 'Tow utility trailer', 'Need someone to tow a utility trailer today.', 'Hauling']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'routing-review@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route by the object receiving service rather than incidental nouns`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
