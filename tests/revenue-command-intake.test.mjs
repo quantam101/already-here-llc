@@ -350,6 +350,18 @@ for (const [name, title, body] of [
   assert.equal(lane, name === 'charging system' ? 'AutoWorks' : 'Dispatch', `${name} must route by domain context`);
 }
 
+
+const scannerChargingSystemRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Scanner Charging Test',
+  company: 'Retail Client',
+  email: 'scanner-charging@example.invalid',
+  title: 'Scanner charging-system repair',
+  body: 'Need charging-system repairs for handheld barcode scanners.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(scannerChargingSystemRepair, 'Dispatch', 'electronics charging-system repairs must not become automotive work without vehicle context');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

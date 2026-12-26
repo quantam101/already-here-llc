@@ -134,13 +134,13 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   const content = `${input.title} ${input.body}`.toLowerCase();
   if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
   const strongVehicleContext = containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start']);
-  const dispatchContext = containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'database', 'migration', 'upgrade']);
+  const dispatchContext = containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'barcode scanner', 'scanner', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'database', 'migration', 'upgrade']);
   if (hasAutomotiveJumpStartIntent(content)) return 'AutoWorks';
   if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'trailer', 'storage cleanout', 'storage unit'])) return 'Hauling';
   if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
   if (strongVehicleContext) return 'AutoWorks';
   if (dispatchContext) return 'Dispatch';
-  if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
+  if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'barcode scanner', 'scanner', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
   if (containsAnyTerm(content, ['vendor', 'portal', 'government'])) return 'Procurement';
   if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling', 'charging system'])) return 'AutoWorks';
   if (containsAnyTerm(content, ['pickup', 'storage'])) return 'Hauling';
