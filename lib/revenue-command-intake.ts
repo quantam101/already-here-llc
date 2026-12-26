@@ -97,7 +97,7 @@ function hasUpsPowerContext(value: string): boolean {
 function hasServiceTargetIntent(value: string, equipmentPattern: string): boolean {
   const actionBeforeTarget = new RegExp(`\\b(?:repair|repairs|repairing|restart|restarting|replace|replacement|install|installation|configure|configuration|troubleshoot|troubleshooting|fix|fixing|service|servicing)\\s+(?:a|an|the|our|my)?\\s*${equipmentPattern}`);
   const targetBeforeAction = new RegExp(`${equipmentPattern}\\s+(?:repair|repairs|repairing|restart|restarting|replacement|installation|configuration|troubleshooting|fault|faults|failure|failures|problem|problems|issue|issues)\\b`);
-  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are)\\s+)?(?:down|offline|dead|faulty|failing)\\b|${equipmentPattern}\\s+(?:(?:is|are)\\s+not|not|won't|wont|stopped|doesn't|doesnt|does\\s+not)\\s+(?:working|charging)\\b`);
+  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are)\\s+)?(?:down|offline|dead|faulty|failing)\\b|${equipmentPattern}\\s+(?:(?:is|are)\\s+not|not|won't|wont|stopped|doesn't|doesnt|does\\s+not)\\s+(?:working|charging|charge|power\\s+on|turn\\s+on)\\b`);
   return actionBeforeTarget.test(value) || targetBeforeAction.test(value) || targetState.test(value);
 }
 
@@ -251,7 +251,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade', 'deployment'])) dispatchScore += 2;
 
   let haulingScore = 0;
-  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'storage cleanout']) || hasHaulingDumpIntent(content)) haulingScore += 8;
+  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'storage cleanout', 'dumpster']) || hasHaulingDumpIntent(content)) haulingScore += 8;
   if (hasHaulingTrailerIntent(content)) haulingScore += 5;
   if (hasPhysicalPickupIntent(content)) haulingScore += 4;
   else if (containsAnyTerm(content, ['pickup', 'pick up'])) haulingScore += 3;

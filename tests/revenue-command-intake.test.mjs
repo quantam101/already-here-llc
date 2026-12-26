@@ -630,6 +630,23 @@ const vehicleAtServerRoomProject = classifyRevenueIntake({
 });
 assert.equal(vehicleAtServerRoomProject, 'AutoWorks', 'a vehicle object must not lose to later parking or project landmarks');
 
+
+for (const [name, title, body, expected] of [
+  ['dumpster for server racks', 'Need a dumpster', 'Need a dumpster for old server racks.', 'Hauling'],
+  ['badge reader will not charge', 'Badge reader wont charge', 'Please help.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Facility',
+    email: 'equipment-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must route by physical disposal or equipment fault intent`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
