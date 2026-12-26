@@ -140,7 +140,6 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
   if (strongVehicleContext) return 'AutoWorks';
   if (dispatchContext) return 'Dispatch';
-  if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'barcode scanner', 'scanner', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
   if (containsAnyTerm(content, ['vendor', 'portal', 'government'])) return 'Procurement';
   if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling', 'charging system'])) return 'AutoWorks';
   if (containsAnyTerm(content, ['pickup', 'storage'])) return 'Hauling';
