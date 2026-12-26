@@ -118,12 +118,19 @@ function hasAccessControlServiceTarget(value: string): boolean {
   return hasServiceTargetIntent(value, '(?:badge[\\s-]*readers?|access[\\s-]*control(?:\\s+(?:panel|system))?)');
 }
 
+function hasTechnicalInitiativeContext(value: string): boolean {
+  const technology = '(?:networks?|servers?|wireless|wifi|infrastructure|databases?|routers?|pos|printers?|computers?)';
+  const initiative = '(?:deployment|deploying|deploy|rollout|project|migration|upgrade|implementation|install|installation|refresh)';
+  return new RegExp(`\\b${technology}\\b[\\s\\S]{0,80}\\b${initiative}\\b|\\b${initiative}\\b[\\s\\S]{0,80}\\b${technology}\\b`).test(value);
+}
+
 function hasNonAutomotiveJumpStartEvidence(value: string): boolean {
   return hasUpsPowerContext(value)
     || hasScannerEquipmentContext(value)
     || containsTerm(value, 'generator')
     || hasAccessControlServiceTarget(value)
-    || hasServiceTargetIntent(value, '(?:networks?|servers?|routers?|computers?|printers?|pos\\s+systems?|databases?)');
+    || hasServiceTargetIntent(value, '(?:networks?|servers?|routers?|computers?|printers?|pos\\s+systems?|databases?)')
+    || hasTechnicalInitiativeContext(value);
 }
 
 function hasAutomotiveJumpStartIntent(value: string): boolean {
@@ -198,7 +205,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   const automotiveJumpStart = hasAutomotiveJumpStartIntent(content);
   let autoWorksScore = 0;
   if (strongVehicleEvidence) autoWorksScore += 6;
-  if (automotiveJumpStart) autoWorksScore += 6;
+  if (automotiveJumpStart) autoWorksScore += 8;
   if (vehicleComponentEvidence) autoWorksScore += 3;
 
   let dispatchScore = 0;
@@ -206,10 +213,10 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (hasUpsPowerContext(content)) dispatchScore += 5;
   if (hasScannerEquipmentContext(content)) dispatchScore += 5;
   if (hasAccessControlServiceTarget(content)) dispatchScore += 5;
-  if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade'])) dispatchScore += 2;
+  if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade', 'deployment'])) dispatchScore += 2;
 
   let haulingScore = 0;
-  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'storage cleanout'])) haulingScore += 6;
+  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'storage cleanout'])) haulingScore += 8;
   if (hasHaulingTrailerIntent(content)) haulingScore += 5;
   if (hasPhysicalPickupIntent(content)) haulingScore += 4;
   else if (containsAnyTerm(content, ['pickup', 'pick up'])) haulingScore += 3;

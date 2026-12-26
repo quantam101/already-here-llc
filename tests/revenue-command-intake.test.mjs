@@ -452,6 +452,24 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must distinguish equipment service targets from landmarks and brands`);
 }
 
+
+for (const [name, title, body, expected] of [
+  ['server room dead-battery landmark', 'Need a jump start', 'My battery is dead. I am onsite by the server room.', 'AutoWorks'],
+  ['old printer haul away', 'Haul away old printer', "Haul away a retail store's old printer.", 'Hauling'],
+  ['separate network deployment', 'Need a jump start', 'We are deploying a new network for the office next week.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'service-action@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must prioritize the requested service action over incidental location or equipment nouns`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
