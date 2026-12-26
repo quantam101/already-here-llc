@@ -237,6 +237,18 @@ const printerRepairPickup = classifyRevenueIntake({
 });
 assert.equal(printerRepairPickup, 'Dispatch', 'pickup language must not outrank explicit printer repair work');
 
+
+const jumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Jump Start Test',
+  company: 'Driver',
+  email: 'jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'My battery is dead and I need a jump start.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(jumpStartRequest, 'AutoWorks', 'jump-start language must route dead-vehicle battery requests to AutoWorks');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
