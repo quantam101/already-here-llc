@@ -191,6 +191,11 @@ function hasGovernmentPurchasingIntent(value: string): boolean {
   return /\b(?:register|registered|registration|enroll|enrolled|enrollment|list|listed|onboard|onboarding)\b/.test(value) && /\bportal\b/.test(value);
 }
 
+function hasDigitalOutageContext(value: string): boolean {
+  return /\b(?:portal|application|website|system)\b[\s\S]{0,40}\b(?:down|outage|offline|not working)\b/.test(value)
+    || /\b(?:down|outage|offline)\b[\s\S]{0,40}\b(?:portal|application|website|system)\b/.test(value);
+}
+
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
 const CONTROLLED_DISPATCH_SERVICE_TYPES = new Set([
@@ -237,6 +242,7 @@ export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
   if (hasUpsPowerContext(content)) dispatchScore += 5;
   if (hasScannerEquipmentContext(content)) dispatchScore += 5;
   if (hasAccessControlServiceTarget(content)) dispatchScore += 5;
+  if (hasDigitalOutageContext(content)) dispatchScore += 5;
   if (containsAnyTerm(content, ['dispatch', 'field', 'rollout', 'site', 'onsite', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment', 'migration', 'upgrade', 'deployment'])) dispatchScore += 2;
 
   let haulingScore = 0;
