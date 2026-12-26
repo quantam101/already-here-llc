@@ -433,6 +433,25 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must route by the object receiving service rather than incidental nouns`);
 }
 
+
+for (const [name, title, body, expected] of [
+  ['UPS Store landmark', 'Need a jump start', 'I am at the UPS Store. My battery is dead.', 'AutoWorks'],
+  ['badge reader not working', 'Badge reader is not working', 'Please repair it.', 'Dispatch'],
+  ['access control stopped working', 'Access control system stopped working', 'Please send help.', 'Dispatch'],
+  ['POS system service target', 'Need a jump start', 'The POS system is down and needs a restart.', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Routing Test',
+    email: 'target-routing@example.invalid',
+    title,
+    body,
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must distinguish equipment service targets from landmarks and brands`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

@@ -86,6 +86,8 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
 function hasUpsPowerContext(value: string): boolean {
   for (const match of value.matchAll(/\bups\b/g)) {
     const index = match.index || 0;
+    const after = value.slice(index + match[0].length, index + match[0].length + 16);
+    if (/^\s+store\b/.test(after)) continue;
     const context = value.slice(Math.max(0, index - 60), index + match[0].length + 80);
     if (/\b(?:battery|batteries|power|fault|faults|failure|failures|charging|down|offline|dead|jump[\s-]*start)\b/.test(context)) return true;
   }
@@ -95,7 +97,7 @@ function hasUpsPowerContext(value: string): boolean {
 function hasServiceTargetIntent(value: string, equipmentPattern: string): boolean {
   const actionBeforeTarget = new RegExp(`\\b(?:repair|repairs|repairing|restart|restarting|replace|replacement|install|installation|configure|configuration|troubleshoot|troubleshooting|fix|fixing|service|servicing)\\s+(?:a|an|the|our|my)?\\s*${equipmentPattern}`);
   const targetBeforeAction = new RegExp(`${equipmentPattern}\\s+(?:repair|repairs|repairing|restart|restarting|replacement|installation|configuration|troubleshooting|fault|faults|failure|failures|problem|problems|issue|issues)\\b`);
-  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are|won't|wont|not)\\s+)?(?:down|offline|dead|faulty|failing|working|charging)\\b`);
+  const targetState = new RegExp(`${equipmentPattern}\\s+(?:(?:is|are)\\s+(?:not\\s+)?|won't\\s+|wont\\s+|stopped\\s+)?(?:down|offline|dead|faulty|failing|working|charging)\\b`);
   return actionBeforeTarget.test(value) || targetBeforeAction.test(value) || targetState.test(value);
 }
 
@@ -113,7 +115,7 @@ function hasScannerEquipmentContext(value: string): boolean {
 }
 
 function hasAccessControlServiceTarget(value: string): boolean {
-  return hasServiceTargetIntent(value, '(?:badge[\\s-]*readers?|access[\\s-]*control(?:\\s+panel)?s?)');
+  return hasServiceTargetIntent(value, '(?:badge[\\s-]*readers?|access[\\s-]*control(?:\\s+(?:panel|system))?)');
 }
 
 function hasNonAutomotiveJumpStartEvidence(value: string): boolean {
@@ -121,7 +123,7 @@ function hasNonAutomotiveJumpStartEvidence(value: string): boolean {
     || hasScannerEquipmentContext(value)
     || containsTerm(value, 'generator')
     || hasAccessControlServiceTarget(value)
-    || hasServiceTargetIntent(value, '(?:networks?|servers?|routers?|computers?|printers?|pos\s+systems?|databases?)');
+    || hasServiceTargetIntent(value, '(?:networks?|servers?|routers?|computers?|printers?|pos\\s+systems?|databases?)');
 }
 
 function hasAutomotiveJumpStartIntent(value: string): boolean {
@@ -133,7 +135,8 @@ function hasAutomotiveJumpStartIntent(value: string): boolean {
     const before = value.slice(Math.max(0, index - 80), index);
     const after = value.slice(index + match[0].length, index + match[0].length + 100);
     const objectClause = after.split(/[.!?,;:\n]/)[0] || '';
-    const nonAutomotiveObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|ups|scanners?|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(objectClause);
+    const upsObject = /\bups\b/.test(objectClause) && !/\bups\s+store\b/.test(objectClause);
+    const nonAutomotiveObject = upsObject || /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|pos|project|database|migration|upgrade|generator|scanners?|badge[\s-]*reader|access[\s-]*control|barcode\s+scanner)\b/.test(objectClause);
     const vehicleObject = /\b(?:car|vehicle|truck|battery|engine)\b/.test(objectClause);
     const vehicleContext = /\b(?:car|vehicle|truck)\b/.test(before) || (!upsPowerContext && /\b(?:dead\s+battery|battery)\b/.test(before));
     if (nonAutomotiveObject) continue;
