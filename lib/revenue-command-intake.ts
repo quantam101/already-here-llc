@@ -84,8 +84,22 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
 }
 
 function hasAutomotiveJumpStartIntent(value: string): boolean {
-  return /jump[\s-]*start(?:ing|ed)?\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:dead\s+)?(?:car|vehicle|truck|battery|engine)\b/.test(value)
-    || /\b(?:car|vehicle|truck|battery|engine)\b.{0,40}jump[\s-]*start/.test(value);
+  const jumpPattern = /jump[\s-]*start(?:ing|ed)?/g;
+  let sawStandaloneRequest = false;
+  for (const match of value.matchAll(jumpPattern)) {
+    const index = match.index || 0;
+    const before = value.slice(Math.max(0, index - 80), index);
+    const after = value.slice(index + match[0].length, index + match[0].length + 100);
+    const objectClause = after.split(/[.!?,;:\n]/)[0] || '';
+    const itObject = /\b(?:network|server|router|wireless|wifi|rollout|computer|printer|infrastructure|system)\b/.test(objectClause);
+    const vehicleObject = /\b(?:car|vehicle|truck|engine|battery)\b/.test(objectClause);
+    const vehicleContext = /\b(?:car|vehicle|truck|engine|dead\s+battery|battery)\b/.test(before);
+    if (itObject) continue;
+    if (vehicleObject || vehicleContext) return true;
+    if (/\b(?:need|needs|needed|want|wants|wanted|request|requesting|for)\s+a\s+$/.test(before)) sawStandaloneRequest = true;
+  }
+  if (!sawStandaloneRequest) return false;
+  return !/\bups\b/.test(value) || /\b(?:car|vehicle|truck|engine)\b/.test(value);
 }
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;

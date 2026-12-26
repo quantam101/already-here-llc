@@ -260,6 +260,39 @@ const metaphoricalJumpStartRequest = classifyRevenueIntake({
 });
 assert.equal(metaphoricalJumpStartRequest, 'Dispatch', 'metaphorical jump-start language without vehicle context must remain Dispatch');
 
+const plainJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Plain Jump Start Test',
+  company: 'Driver',
+  email: 'plain-jump@example.invalid',
+  title: 'Need a jump start',
+  body: 'I need a jump start today.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(plainJumpStartRequest, 'AutoWorks', 'a standalone jump-start request implies automotive service');
+
+const multilineBatteryJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Battery Line Test',
+  company: 'Driver',
+  email: 'battery-line@example.invalid',
+  title: 'Dead battery',
+  body: 'My battery is dead.\nI need a jump start today.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(multilineBatteryJumpStartRequest, 'AutoWorks', 'dead-battery context on a preceding line must route jump-start requests to AutoWorks');
+
+const upsNetworkJumpStartRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'UPS Network Test',
+  company: 'Retail Group',
+  email: 'ups-network@example.invalid',
+  title: 'Replace UPS battery',
+  body: 'Replace the UPS battery and jumpstart the network rollout.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(upsNetworkJumpStartRequest, 'Dispatch', 'UPS battery work and network-rollout jumpstart language must remain Dispatch');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
