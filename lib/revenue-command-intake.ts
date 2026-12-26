@@ -177,7 +177,8 @@ function hasHaulingDumpIntent(value: string): boolean {
     if (/^\s+(?:the\s+)?(?:server\s+)?(?:racks?|equipment|hardware|debris|junk)\b/.test(after)) return true;
     if (/^\s+truck\b/.test(after)) {
       const truckContext = value.slice(Math.max(0, index - 40), index + match[0].length + 80);
-      if (/\b(?:repair|repairs|repairing|fix|fixing|service|servicing|diagnose|diagnostic|mechanic)\b/.test(truckContext)) continue;
+      if (/\bdump\s+trucks?\s+(?:repairs?|repairing|fix(?:ing)?|diagnostics?|mechanic|needs?\s+(?:repair|fix|service)|is\s+(?:broken|down))\b/.test(truckContext)
+        || /\b(?:repair|repairing|fix|fixing|service|servicing|diagnose)\s+(?:a|an|the|our|my)?\s*dump\s+trucks?\b/.test(truckContext)) continue;
       if (!/\b(?:debris|junk|remove|removal|dispose|disposal|haul|hauling|cleanout|deliver|delivery|transport|drop\s+off)\b/.test(truckContext)) continue;
       return true;
     }
