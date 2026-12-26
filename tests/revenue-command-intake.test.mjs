@@ -563,6 +563,18 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must remain operational dispatch work rather than procurement`);
 }
 
+
+const governmentSellerPortalApplication = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Government Seller Application Test',
+  company: 'Seller',
+  email: 'government-seller@example.invalid',
+  title: 'Apply through government portal',
+  body: 'Please help us apply through the government portal to sell our products.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(governmentSellerPortalApplication, 'Procurement', 'government seller portal applications must create procurement targets');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
