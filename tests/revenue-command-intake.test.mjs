@@ -512,6 +512,23 @@ for (const [name, title, body, expected] of [
   assert.equal(lane, expected, `${name} must distinguish data exports from disposal hauling`);
 }
 
+
+for (const [name, title, expected] of [
+  ['badge reader shorthand fault', 'Badge reader not working', 'Dispatch'],
+  ['plural access control panels down', 'Access control panels are down', 'Dispatch']
+]) {
+  const lane = classifyRevenueIntake({
+    source: 'website_dispatch_form',
+    fullName: `${name} Test`,
+    company: 'Facility',
+    email: 'access-routing@example.invalid',
+    title,
+    body: 'Please send help.',
+    serviceType: 'Not sure — route for me'
+  });
+  assert.equal(lane, expected, `${name} must create dispatch work`);
+}
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
