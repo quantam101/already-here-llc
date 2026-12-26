@@ -179,6 +179,64 @@ const vendorSetupPaperwork = classifyRevenueIntake({
 });
 assert.equal(vendorSetupPaperwork, 'Procurement', 'vendor setup paperwork must create a procurement review target when no operational service is selected');
 
+
+const onsiteVendorVisit = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Vendor Visit Test',
+  company: 'Client Site',
+  email: 'vendor-visit@example.invalid',
+  title: 'Send someone onsite to meet our ISP vendor',
+  body: 'Need a person onsite to meet the ISP vendor and confirm the equipment handoff.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(onsiteVendorVisit, 'Dispatch', 'an onsite vendor visit must remain dispatch work even when it mentions a vendor');
+
+const technicalRfq = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'RFQ Test',
+  company: 'Retail Client',
+  email: 'rfq@example.invalid',
+  title: 'RFQ for retail network rollout',
+  body: 'Please review this RFQ for a retail network rollout project.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(technicalRfq, 'Procurement', 'an explicit RFQ must remain procurement even when the project is technical');
+
+
+const unselectedUpsBatteryRequest = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Unselected UPS Test',
+  company: 'Client Site',
+  email: 'unselected-ups@example.invalid',
+  title: 'Replace UPS batteries',
+  body: 'The UPS batteries are failing and need replacement.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(unselectedUpsBatteryRequest, 'Dispatch', 'UPS power equipment must not become automotive work merely because it mentions batteries');
+
+const productPickup = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Pickup Test',
+  company: 'Storage Client',
+  email: 'pickup@example.invalid',
+  title: 'Pickup products',
+  body: 'Need someone to pick up products from the office.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(productPickup, 'Hauling', 'physical pickup and haul-out language must not become a draft product lane');
+
+
+const printerRepairPickup = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'Printer Pickup Test',
+  company: 'Client Site',
+  email: 'printer-pickup@example.invalid',
+  title: 'Pick up printer for repair',
+  body: 'Pick up the printer, diagnose it and return it after repair.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(printerRepairPickup, 'Dispatch', 'pickup language must not outrank explicit printer repair work');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',

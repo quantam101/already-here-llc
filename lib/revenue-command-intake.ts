@@ -85,31 +85,44 @@ function containsAnyTerm(value: string, terms: string[]): boolean {
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
-const LANE_TERMS: Array<[ClassifiedLane, string[]]> = [
-  ['AutoWorks', ['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks', 'mechanic']],
-  ['Hauling', ['haul', 'hauling', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer']],
-  ['Procurement', ['rfq', 'procurement', 'vendor', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding', 'bid', 'portal', 'government']],
-  ['Product / Affiliate', ['affiliate', 'product', 'products', 'digital download', 'gumroad', 'payhip', 'fly design']],
-  ['Dispatch', ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'smart hands', 'field', 'technical field operations', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment']]
-];
+const CONTROLLED_DISPATCH_SERVICE_TYPES = new Set([
+  'managed it / recurring support',
+  'remote support / administration',
+  'onsite smart hands / break-fix',
+  'network / server / infrastructure',
+  'project / rollout / remediation',
+  'pos / retail store tech',
+  'healthcare / controlled environment'
+]);
 
-function countTermMatches(value: string, terms: string[]): number {
-  return terms.reduce((count, term) => count + (containsTerm(value, term) ? 1 : 0), 0);
+function explicitServiceLane(serviceType: string): ClassifiedLane | null {
+  serviceType = serviceType.replace(/_/g, ' ');
+  if (!serviceType || containsTerm(serviceType, 'not sure')) return null;
+  if (containsAnyTerm(serviceType, ['autoworks', 'mechanic', 'vehicle diagnostic', 'fleet maintenance', 'pre purchase inspection'])) return 'AutoWorks';
+  if (containsAnyTerm(serviceType, ['hauling', 'junk removal', 'cleanout'])) return 'Hauling';
+  if (containsAnyTerm(serviceType, ['procurement', 'government contracting', 'rfq', 'bid'])) return 'Procurement';
+  if (containsAnyTerm(serviceType, ['affiliate', 'digital product', 'digital download', 'product proof'])) return 'Product / Affiliate';
+  const normalized = serviceType.replace(/\s+/g, ' ').trim();
+  if (CONTROLLED_DISPATCH_SERVICE_TYPES.has(normalized)) return 'Dispatch';
+  if (containsAnyTerm(serviceType, ['smart hands', 'technical field operations', 'network', 'server', 'infrastructure', 'onsite', 'break-fix', 'managed it', 'remote support', 'rollout', 'retail store tech', 'healthcare'])) return 'Dispatch';
+  return null;
 }
 
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
+  const serviceLane = explicitServiceLane((input.serviceType || '').toLowerCase());
+  if (serviceLane) return serviceLane;
+
   const content = `${input.title} ${input.body}`.toLowerCase();
-  const serviceType = (input.serviceType || '').toLowerCase();
-  let bestLane: IntakeLane = 'AI lead capture';
-  let bestScore = 0;
-  for (const [lane, terms] of LANE_TERMS) {
-    const score = countTermMatches(content, terms) + countTermMatches(serviceType, terms) * 3;
-    if (score > bestScore) {
-      bestLane = lane;
-      bestScore = score;
-    }
-  }
-  return bestLane;
+  if (containsAnyTerm(content, ['rfq', 'procurement', 'bid', 'government contracting', 'vendor setup', 'vendor registration', 'vendor application', 'vendor onboarding'])) return 'Procurement';
+  if (containsAnyTerm(content, ['autoworks', 'vin', 'vehicle', 'car', 'truck', 'automotive', 'mechanic', 'no-start'])) return 'AutoWorks';
+  if (containsAnyTerm(content, ['haul', 'hauling', 'junk', 'cleanout', 'dump', 'trailer', 'storage cleanout', 'storage unit'])) return 'Hauling';
+  if (containsAnyTerm(content, ['affiliate', 'digital download', 'gumroad', 'payhip', 'fly design'])) return 'Product / Affiliate';
+  if (containsAnyTerm(content, ['dispatch', 'network', 'networking', 'server', 'infrastructure', 'printer', 'wireless', 'router', 'routing', 'pos', 'ups battery', 'smart hands', 'field', 'rollout', 'site', 'onsite', 'break-fix', 'managed it', 'it support', 'remote support', 'project', 'remediation', 'retail', 'healthcare', 'controlled environment'])) return 'Dispatch';
+  if (containsAnyTerm(content, ['vendor', 'portal', 'government'])) return 'Procurement';
+  if (containsAnyTerm(content, ['brake', 'starter', 'alternator', 'suspension', 'cooling'])) return 'AutoWorks';
+  if (containsAnyTerm(content, ['pickup', 'storage'])) return 'Hauling';
+  if (containsAnyTerm(content, ['product', 'products'])) return 'Product / Affiliate';
+  return 'AI lead capture';
 }
 
 export function scoreRevenueIntake(input: RevenueIntakeInput, lane: IntakeLane): { priority: IntakePriority; score: number } {
