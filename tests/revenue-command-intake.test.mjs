@@ -374,6 +374,18 @@ const scannerChargingSystemRepair = classifyRevenueIntake({
 });
 assert.equal(scannerChargingSystemRepair, 'Dispatch', 'electronics charging-system repairs must not become automotive work without vehicle context');
 
+
+const obdAlternatorRepair = classifyRevenueIntake({
+  source: 'website_dispatch_form',
+  fullName: 'OBD Alternator Test',
+  company: 'Driver',
+  email: 'obd-alternator@example.invalid',
+  title: 'Alternator repair',
+  body: 'Please repair the alternator. I have an OBD scanner report.',
+  serviceType: 'Not sure — route for me'
+});
+assert.equal(obdAlternatorRepair, 'AutoWorks', 'OBD scanner reports must reinforce rather than obscure automotive repair intent');
+
 const pluralQuoteScore = scoreRevenueIntake({
   source: 'test',
   fullName: 'Quote Test',
