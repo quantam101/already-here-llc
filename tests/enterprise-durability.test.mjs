@@ -46,7 +46,12 @@ try {
   process.env.AHFOS_INTERNAL_API_KEY='synthetic-key';
   const {GET:health}=await import('../app/api/enterprise/orchestrator/route.ts');
   const healthResult = await health(new Request('http://localhost/api/enterprise/orchestrator?operation=healthcheck_backend'));
-  assert.equal(healthResult.status,503);assert.equal((await healthResult.json()).status,'unavailable');
+  assert.equal(healthResult.status,200);
+  assert.equal((await healthResult.json()).scope,'liveness');
+  const unauthReady = await health(new Request('http://localhost/api/enterprise/orchestrator?operation=healthcheck_backend&readiness=1'));
+  assert.equal(unauthReady.status,401);
+  const authReady = await health(new Request('http://localhost/api/enterprise/orchestrator?operation=healthcheck_backend&readiness=1',{headers:{'x-internal-api-key':'synthetic-key'}}));
+  assert.equal(authReady.status,503);assert.equal((await authReady.json()).status,'unavailable');
   const {GET:approvals}=await import('../app/api/enterprise/approvals/route.ts');
   const empty = await approvals(new Request('http://localhost/api/enterprise/approvals',{headers:{'x-internal-api-key':'synthetic-key'}}));
   assert.equal(empty.status,503);assert.equal((await empty.json()).ok,false);
@@ -84,6 +89,45 @@ try {
   assert.equal((await clientB.getQueue()).length,20);
   assert.equal((await clientB.getRecentEvents()).length,1);
   assert.ok(scripts>=23);
+  // HLEN readiness probe is bounded, no approval or audit payload access.
+  let probeCount = 0;
+  const bounded = new DurableEnterpriseStore({...fake,
+    async eval(script,keys,args) { assert.equal(script,"return redis.call('HLEN', KEYS[1])"); assert.equal(keys.length,1); assert.equal(args.length,0); probeCount++; return 20; },
+    async hgetall(){ throw Error('unbounded read is forbidden'); }
+  },'fixture');
+  await bounded.checkReadiness();assert.equal(probeCount,1);
+  const readinessOutage = new DurableEnterpriseStore({...fake,eval:async()=>{throw Error('synthetic readiness outage')}},'fixture');
+  await assert.rejects(()=>readinessOutage.checkReadiness(),/synthetic readiness outage/);
+  // Exercise actual GET but intercept store method to prove public liveness never calls DB.
+  process.env.ENTERPRISE_STORE_TYPE='upstash';
+  process.env.UPSTASH_REDIS_REST_URL='https://fixture.invalid';
+  process.env.UPSTASH_REDIS_REST_TOKEN='synthetic-test-token';
+  resetEnterpriseStore();
+  const priorFetch=globalThis.fetch;
+  const priorReady=DurableEnterpriseStore.prototype.checkReadiness;
+  const priorStats=DurableEnterpriseStore.prototype.getStats;
+  let readyCalls=0, statsCalls=0, outboundCalls=0;
+  globalThis.fetch=async()=>{outboundCalls++;throw Error('unexpected provider call')};
+  DurableEnterpriseStore.prototype.getStats=async()=>{statsCalls++;throw Error('unbounded stats forbidden')};
+  DurableEnterpriseStore.prototype.checkReadiness=async()=>{readyCalls++};
+  try {
+    const request = (query,key) => new Request('http://localhost/api/enterprise/orchestrator?operation=healthcheck_backend'+query,
+      {headers:key?{'x-internal-api-key':key}:{}});
+    assert.equal((await health(request(''))).status,200);
+    assert.equal((await health(request('&readiness=1'))).status,401);
+    assert.equal((await health(request('&readiness=1','bad'))).status,401);
+    assert.equal(readyCalls,0); assert.equal(statsCalls,0); assert.equal(outboundCalls,0);
+    const ready=await health(request('&readiness=1','synthetic-key'));
+    assert.equal(ready.status,200);assert.equal((await ready.json()).scope,'durable_readiness');assert.equal(readyCalls,1);
+    DurableEnterpriseStore.prototype.checkReadiness=async()=>{readyCalls++;throw Error('synthetic provider outage')};
+    assert.equal((await health(request('&readiness=1','synthetic-key'))).status,503);
+    assert.equal(statsCalls,0);assert.equal(outboundCalls,0);
+  } finally {
+    DurableEnterpriseStore.prototype.checkReadiness=priorReady;
+    DurableEnterpriseStore.prototype.getStats=priorStats;
+    globalThis.fetch=priorFetch;
+    resetEnterpriseStore();
+  }
   const unavailable = new DurableEnterpriseStore({...fake, hgetall:async()=>{throw new Error('synthetic outage')}},'fixture');
   await assert.rejects(()=>unavailable.getQueue(),/synthetic outage/);
   console.log('PASS: 20 real SQLite approvals across concurrent processes and restart; one atomic decision; stale/tampered/repeated writes fenced; Vercel/API unavailable fails closed. Redis contract emulator 20 records, one winner; actual Upstash not tested.');

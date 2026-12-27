@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { canonicalId } from '@/lib/canonical-ids';
 import { NextResponse } from 'next/server';
 import { buildRevenueIntakeProof } from '@/lib/revenue-command-intake';
-import { getCanonicalStore, isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { getCanonicalStore, isCanonicalStoreDurable, isCanonicalStoreInstanceDurable } from '@/lib/canonical-store';
 
 export const runtime = 'nodejs';
 
@@ -101,6 +101,7 @@ async function startOptInNurture(lead: Lead, leadId: string): Promise<NurtureSta
   if (!isCanonicalStoreDurable()) return 'failed';
 
   const store = getCanonicalStore();
+  if (!isCanonicalStoreInstanceDurable(store)) return 'failed';
   const enrollmentId = canonicalId('cabling_nurture', 'phoenix-cabling-v1', lead.email);
   const at = new Date().toISOString();
   const claim = await store.claimEvent('campaign_nurture_enrollments', enrollmentId, {
@@ -220,8 +221,11 @@ export async function POST(request: Request) {
       for (const write of proof.databaseReadyWrites) {
         if (write.table === 'contacts') write.record.consent_status = data.marketingConsent ? 'opted_in' : 'not_opted_in';
       }
-      const result = await getCanonicalStore().executeWrites(proof.databaseReadyWrites);
-      graphPersisted = result.ok;
+      const store = getCanonicalStore();
+      if (isCanonicalStoreInstanceDurable(store)) {
+        const result = await store.executeWrites(proof.databaseReadyWrites);
+        graphPersisted = result.ok;
+      }
     } catch {
       graphPersisted = false;
     }

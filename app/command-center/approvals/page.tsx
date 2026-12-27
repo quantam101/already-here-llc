@@ -1,10 +1,14 @@
 import Link from 'next/link';
 import { getEnterpriseStore } from '@/lib/enterprise-store';
-import { listPendingServiceReviews } from '@/lib/intake-review-queue';
+import { listServiceReviewPage, REVIEW_PAGE_SIZE } from '@/lib/intake-review-queue';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Page() {
+export default async function Page({searchParams}:{searchParams:Promise<{reviewOffset?:string|string[]}>}) {
+  const params=await searchParams;
+  const raw=typeof params.reviewOffset==='string'?params.reviewOffset:'0';
+  const parsed=/^\d+$/.test(raw)?Number(raw):0;
+  const offset=Number.isSafeInteger(parsed)&&parsed>=0&&parsed%REVIEW_PAGE_SIZE===0?parsed:0;
   const [enterprise, serviceReviews] = await Promise.all([
     Promise.resolve().then(async () => {
       const store = getEnterpriseStore();
@@ -12,7 +16,7 @@ export default async function Page() {
       const queue = (await store.getQueueByPriority()).filter(item => item.status === 'new' || item.status === 'ranked').slice(0,20);
       return {stats, queue};
     }).catch(() => null),
-    listPendingServiceReviews().catch(() => null)
+    listServiceReviewPage(offset).catch(() => null)
   ]);
 
   return (
@@ -46,10 +50,10 @@ export default async function Page() {
       </section>
       <section className="mt-6 card p-5" aria-labelledby="service-review-heading">
         <h2 id="service-review-heading" className="text-lg font-semibold">Service intake review</h2>
-        <p className="mt-2 text-sm text-slate-600">Up to 20 requests from the latest 200 canonical review records. This is not the full queue count. Confirm scope and service separately before dispatch.</p>
+        <p className="mt-2 text-sm text-slate-600">Review records {offset+1}–{offset+REVIEW_PAGE_SIZE} (newest first; only pending service requests shown). This live listing is not a total; use Older records to continue even if this page has no pending requests.</p>
         {serviceReviews === null ? <p role="alert" className="mt-3 text-sm text-amber-700">Durable service review queue unavailable; no count is confirmed.</p>
-          : serviceReviews.length === 0 ? <p className="mt-3 text-sm text-slate-600">No pending service reviews in this bounded view.</p>
-          : <ul className="mt-4 space-y-3">{serviceReviews.map(item => (
+          : serviceReviews.items.length === 0 ? <p className="mt-3 text-sm text-slate-600">No pending service reviews on this page.</p>
+          : <ul className="mt-4 space-y-3">{serviceReviews.items.map(item => (
             <li key={item.reviewId} className="rounded-xl border border-borderBrand p-3 text-sm">
               <p className="font-semibold text-navy">{item.title}</p>
               <p className="mt-1 text-slate-600 whitespace-pre-wrap">{item.description}</p>
@@ -57,6 +61,10 @@ export default async function Page() {
               <p className="mt-1 text-xs text-slate-500">Review ID: {item.reviewId} · No technician dispatched</p>
             </li>
           ))}</ul>}
+        <nav className="mt-4 flex gap-4" aria-label="Service review pages">
+          {offset>0 && <Link className="badge" href={`?reviewOffset=${offset-REVIEW_PAGE_SIZE}#service-review-heading`}>Newer records</Link>}
+          {serviceReviews?.hasMore && <Link className="badge" href={`?reviewOffset=${offset+REVIEW_PAGE_SIZE}#service-review-heading`}>Older records</Link>}
+        </nav>
       </section>
     </main>
   );

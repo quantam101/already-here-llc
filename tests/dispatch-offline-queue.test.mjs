@@ -23,7 +23,7 @@ const {
 
 const queueKey = 'already_here_dispatch_offline_queue_v1';
 
-const receipt = (key) => Response.json({ ok: true, dispatchId: `AH-${key}` });
+const receipt = (key) => Response.json({ ok: true, dispatchId: `AH-${key}`, delivery: 'resend' });
 
 function queuedRecords() {
   return JSON.parse(store.get(queueKey) ?? '[]');

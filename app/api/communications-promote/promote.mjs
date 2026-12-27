@@ -21,8 +21,9 @@ export async function promote(store,v){
  const idempotencyKey=v.dispatchId.slice(3);
  const marker=await store.getRecord('dispatch_submission',idempotencyKey);
  require(marker,404,'Exact canonical submission receipt not found');
- require(marker.status==='done'&&marker.dispatch_id===v.dispatchId&&marker.source==='dispatch'&&['resend','formspree','local_proof_only'].includes(marker.delivery)&&token(marker.lead_id,'lead')&&token(marker.opportunity_id,'opp')&&token(marker.canonical_dispatch_id,'dispatch'),409,'Receipt provenance incomplete; manual review required');
+ require(marker.status==='done'&&marker.dispatch_id===v.dispatchId&&marker.source==='dispatch_v2'&&['resend','formspree','local_proof_only'].includes(marker.delivery)&&token(marker.lead_id,'lead')&&token(marker.opportunity_id,'opp')&&token(marker.canonical_dispatch_id,'dispatch'),409,'Receipt provenance incomplete; manual review required');
  require(marker.delivery!=='local_proof_only'||process.env.NODE_ENV!=='production',409,'Local-proof receipt cannot be promoted in production');
+ require(marker.delivery==='local_proof_only'||(marker.provider_confirmed===true&&(marker.delivery!=='resend'||typeof marker.provider_receipt==='string'&&marker.provider_receipt.trim())),409,'Provider receipt unconfirmed; manual review required');
  const lead=await store.getRecord('leads',marker.lead_id);
  require(lead?.id===marker.lead_id&&lead.source_channel==='website_dispatch_form'&&typeof lead.title==='string'&&lead.title.startsWith('['+v.dispatchId+'] ')&&token(lead.organization_id,'org')&&token(lead.contact_id,'contact')&&lead.lane==='Dispatch',409,'Bound website dispatch lead unavailable');
  let raw;try{raw=JSON.parse(lead.raw_payload_json)}catch{throw new Stop(409,'Website provenance malformed')}

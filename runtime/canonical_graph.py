@@ -190,6 +190,15 @@ class CanonicalGraphStore:
         ).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def query_page(self, table: str, offset: int, limit: int) -> List[Dict[str, Any]]:
+        if offset < 0 or not 1 <= limit <= 100:
+            raise ValueError("Invalid canonical page bounds")
+        rows = self._conn.execute(
+            "SELECT payload FROM canonical_records WHERE table_name=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+            (table, limit, offset),
+        ).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
     def query_all(self, limit: int = 1000) -> List[Dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT payload FROM canonical_records ORDER BY created_at DESC LIMIT ?",

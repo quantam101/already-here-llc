@@ -207,7 +207,7 @@ type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
 // Exact allow-listed labels only; free text remains advisory.
 const SERVICE_SELECTIONS: ReadonlyArray<readonly [ClassifiedLane, readonly string[]]> = [
-  ['Dispatch', ['managed it / recurring support','remote support / administration','onsite smart hands / break-fix','network / server / infrastructure','project / rollout / remediation','pos / retail store tech','healthcare / controlled environment','technical field operations','smart hands','dispatch','remote team support','smart-hands / remote team support']],
+  ['Dispatch', ['managed it / recurring support','remote support / administration','onsite smart hands / break-fix','network / server / infrastructure','project / rollout / remediation','pos / retail store tech','healthcare / controlled environment','technical field operations','smart hands','dispatch','remote team support','smart-hands / remote team support','commercial cabling planning']],
   ['AutoWorks', ['autoworks diagnostic','autoworks','vehicle diagnostic','fleet maintenance','pre purchase inspection']],
   ['Hauling', ['hauling cleanout','hauling','junk removal']],
   ['Procurement', ['procurement / government contracting support','rfq procurement target','rfq target','procurement review','procurement']],

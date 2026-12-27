@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
-import { getEnterpriseStore } from '@/lib/enterprise-store';
+import { checkEnterpriseStoreReadiness } from '@/lib/enterprise-store';
 import {
   runEnterpriseOperation,
   ENTERPRISE_OPERATIONS,
@@ -85,23 +85,28 @@ function invalidInput(error: z.ZodError): NextResponse {
 }
 
 export async function GET(request: Request) {
-  if (isRateLimited(getClientId(request))) {
-    return tooManyRequests();
-  }
-
   const url = new URL(request.url);
   const operation = toOperation(url.searchParams.get('operation'));
-
+  const headers = { 'Cache-Control': 'no-store' };
   if (operation === 'healthcheck_backend') {
-    // Public health checks do not enqueue data or expose approval records.
+    // Maintain the public health contract; this is liveness, not DB readiness.
+    // No rate-map mutation, durable store initialization, or provider IO.
+    if (url.searchParams.get('readiness') !== '1') {
+      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready',scope:'liveness'}, {headers});
+    }
+    if (!isValidKey(request.headers.get('x-internal-api-key'))) {
+      return NextResponse.json({error:'Unauthorized'}, {status:401,headers});
+    }
+    if (isRateLimited(getClientId(request))) return tooManyRequests();
     try {
-      await getEnterpriseStore().getStats();
-      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready'}, {headers:{'Cache-Control':'no-store'}});
-    } catch { return NextResponse.json({ok:false,service:'already-here-enterprise-orchestrator',status:'unavailable'}, {status:503,headers:{'Cache-Control':'no-store'}}); }
+      await checkEnterpriseStoreReadiness();
+      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready',scope:'durable_readiness'}, {headers});
+    } catch {
+      return NextResponse.json({ok:false,service:'already-here-enterprise-orchestrator',status:'unavailable',scope:'durable_readiness'}, {status:503,headers});
+    }
   }
-  if (!isValidKey(request.headers.get('x-internal-api-key'))) {
-    return unauthorized();
-  }
+  if (!isValidKey(request.headers.get('x-internal-api-key'))) return unauthorized();
+  if (isRateLimited(getClientId(request))) return tooManyRequests();
 
   const parseResult = requestSchema.safeParse({
     operation: url.searchParams.get('operation') || undefined,
@@ -124,13 +129,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (isRateLimited(getClientId(request))) {
-    return tooManyRequests();
-  }
-
-  if (!isValidKey(request.headers.get('x-internal-api-key'))) {
-    return unauthorized();
-  }
+  if (!isValidKey(request.headers.get('x-internal-api-key'))) return unauthorized();
+  if (isRateLimited(getClientId(request))) return tooManyRequests();
 
   const rawBody = await request.json().catch(() => ({}));
   const parseResult = requestSchema.safeParse(rawBody);

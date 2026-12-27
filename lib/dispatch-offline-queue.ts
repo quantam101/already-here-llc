@@ -194,8 +194,8 @@ function summarizeQueue(records: OfflineDispatchRecord[], attempted: number, rep
 
 export function confirmsDispatchReceipt(response: Response, body: unknown, key: string): boolean {
   if (!response.ok || response.redirected || !body || typeof body !== 'object') return false;
-  const receipt = body as { ok?: unknown; dispatchId?: unknown };
-  return receipt.ok === true && receipt.dispatchId === `AH-${key}`;
+  const receipt = body as { ok?: unknown; dispatchId?: unknown; delivery?:unknown };
+  return receipt.ok === true && receipt.dispatchId === `AH-${key}` && ['resend','formspree','canonical_review_only',...(process.env.NODE_ENV!=='production'?['local_proof_only']:[])].includes(String(receipt.delivery));
 }
 
 // One short storage transaction per result. Enqueue can proceed while replay

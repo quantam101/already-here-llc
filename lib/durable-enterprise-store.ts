@@ -45,6 +45,15 @@ export class DurableEnterpriseStore implements EnterpriseStore {
     if (result !== 0 && result !== 1) throw new Error('Enterprise item ID conflict or storage failure');
   }
 
+  // Constant-size command: confirm the configured durable Redis namespace is
+  // reachable without retrieving any approval or audit payload.
+  async checkReadiness(): Promise<void> {
+    const size = await this.redis.eval("return redis.call('HLEN', KEYS[1])", [this.records], []);
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+      throw new Error('Invalid enterprise storage readiness response');
+    }
+  }
+
   async getQueue(): Promise<EnterpriseItem[]> {
     const rows = await this.redis.hgetall<Record<string, unknown>>(this.records);
     return Object.entries(rows ?? {}).filter(([field])=>field.startsWith('item:')).map(([field, value]) => {

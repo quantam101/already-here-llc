@@ -722,3 +722,74 @@ assert.equal(webContact.id, smsContact.id, 'same normalized email should resolve
 assert.notEqual(webLead.intakeId, smsLead.intakeId, 'different source IDs should still produce distinct intake records');
 
 console.log('revenue command intake tests passed');
+
+
+// Actual alternate JSON endpoint: uncertain review-only, no false persistence.
+{
+  const { getCanonicalStore, resetCanonicalStore } = await import('../lib/canonical-store.ts');
+  const { POST } = await import('../app/api/revenue-command-spine/intake/route.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'generic-review-intake-'));
+  const previous=Object.fromEntries(['NODE_ENV','VERCEL','CANONICAL_STORE_TYPE','CANONICAL_SQLITE_PATH','OCI_CANONICAL_URL','OCI_CANONICAL_API_KEY','UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN','AHFOS_INTERNAL_API_KEY'].map(key=>[key,process.env[key]]));
+  const priorFetch=globalThis.fetch;
+  let requests=0, external=0;
+  globalThis.fetch=async()=>{external++;throw Error('unexpected outbound fetch')};
+  const request=(serviceType,attrs={},key)=>new Request('http://localhost/api/revenue-command-spine/intake',
+    {method:'POST',headers:{'Content-Type':'application/json','x-real-ip':'192.0.2.'+(++requests),'x-internal-api-key':'synthetic-generic-key','Idempotency-Key':key??'generic-proof-key-'+requests},body:JSON.stringify({
+      fullName:'Synthetic intake',company:'QA',email:'synthetic@example.invalid', title:'Review test '+requests,
+      source:'test_generic_review',body:'Payment platform down',serviceType,...attrs
+    })});
+  try {
+    delete process.env.VERCEL;delete process.env.OCI_CANONICAL_URL;delete process.env.OCI_CANONICAL_API_KEY;
+    delete process.env.UPSTASH_REDIS_REST_URL;delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    process.env.NODE_ENV='production';process.env.AHFOS_INTERNAL_API_KEY='synthetic-generic-key';
+    process.env.CANONICAL_STORE_TYPE='memory';resetCanonicalStore();
+    const unauthenticated = request('Not sure — route for me');
+    unauthenticated.headers.delete('x-internal-api-key');
+    assert.equal((await POST(unauthenticated)).status,401);
+    assert.equal((await POST(request('Not sure — route for me'))).status,503);
+    assert.equal((await getCanonicalStore().queryTable('reviews')).length,0);
+    // Config says SQLite but cannot open file; actual instance falls back to memory.
+    process.env.CANONICAL_STORE_TYPE='sqlite';process.env.CANONICAL_SQLITE_PATH=join(dir,'missing','bad.db');resetCanonicalStore();
+    assert.equal((await POST(request('Not sure — route for me'))).status,503);
+    process.env.CANONICAL_SQLITE_PATH=join(dir,'canonical.db');resetCanonicalStore();
+    const store=getCanonicalStore();
+    let writes=0;
+    const execute=store.executeWrites.bind(store);
+    store.executeWrites=async()=>{writes++;return {ok:false,failed:[],insertedIds:[]}};
+    assert.equal((await POST(request('Not sure — route for me'))).status,503);
+    assert.equal(writes,1);
+    store.executeWrites=async()=>{writes++;throw Error('synthetic store outage')};
+    assert.equal((await POST(request('Not sure — route for me'))).status,503);
+    assert.equal(writes,2);
+    store.executeWrites=execute;
+    const missingKey=request('Not sure — route for me');missingKey.headers.delete('idempotency-key');
+    assert.equal((await POST(missingKey)).status,400);
+    const replayKey='generic-proof-replay-12345';
+    const held=await POST(request('Not sure — route for me',{title:'Stable test'},replayKey));
+    assert.equal(held.status,200);
+    const heldBody=await held.json();assert.equal(heldBody.reviewRequired,true);assert.equal(heldBody.followUpStatus,'held_for_review');
+    const replay=await POST(request('Not sure — route for me',{title:'Stable test'},replayKey));
+    assert.equal(replay.status,200);const replayBody=await replay.json();assert.equal(replayBody.deduplicated,true);assert.equal(replayBody.intakeId,heldBody.intakeId);
+    const changed=await POST(request('Procurement',{title:'Stable test'},replayKey));assert.equal(changed.status,409);
+    const procurement=await POST(request('Procurement'));
+    assert.equal(procurement.status,200);assert.equal((await procurement.json()).followUpStatus,'held_for_review');
+    assert.equal((await store.queryTable('followups')).length,0);
+    const leads=await store.queryTable('leads');
+    assert.ok(leads.every(l=>l.source_channel==='api_revenue_command_intake' && l.declared_source==='test_generic_review'));
+    assert.equal((await store.queryTable('dispatches')).length,0);
+    assert.equal((await store.queryTable('reviews')).length,2);
+    const explicit=await POST(request('Commercial cabling planning'));
+    assert.equal(explicit.status,200);assert.equal((await explicit.json()).followUpStatus,'created');
+    assert.equal((await store.queryTable('dispatches')).length,1);
+    assert.equal((await store.queryTable('followups')).length,1);
+    assert.equal(external,0);
+  } finally {
+    globalThis.fetch=priorFetch;resetCanonicalStore();
+    for(const [key,value] of Object.entries(previous)) if(value===undefined)delete process.env[key];else process.env[key]=value;
+    rmSync(dir,{recursive:true,force:true});
+  }
+  console.log('PASS generic intake durable instance gate, rejected/throwing writes, 2 review-only without dispatch/followup, explicit cabling lane, no outbound calls');
+}

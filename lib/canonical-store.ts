@@ -49,8 +49,15 @@ export interface CanonicalStore {
   recordReviewAction(input: ReviewActionInput): Promise<string>;
   getRecord(table: string, id: string): Promise<Record<string, unknown> | undefined>;
   queryTable(table: string, limit?: number): Promise<Record<string, unknown>[]>;
+  queryTablePage?(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]>;
   queryAll(limit?: number): Promise<Record<string, unknown>[]>;
   close(): void;
+}
+
+function validatePage(offset: number, limit: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('Invalid canonical page bounds');
+  }
 }
 
 function defaultSqlitePath(): string {
@@ -289,6 +296,13 @@ class MemoryCanonicalStore implements CanonicalStore {
     ).slice(0, limit);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    return clone([...this.records.entries()].filter(([key])=>key.startsWith(`${table}:`)).map(([,record])=>record))
+      .sort((a,b)=>String(b.created_at??'').localeCompare(String(a.created_at??'')) || String(b.id??'').localeCompare(String(a.id??'')))
+      .slice(offset,offset+limit);
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     return clone([...this.records.values()]).sort(
       (left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? ''))
@@ -463,6 +477,13 @@ class SqliteCanonicalStore implements CanonicalStore {
     return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const rows = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
+      .all(table,limit,offset) as Array<{payload:string}>;
+    return rows.map(row=>JSON.parse(row.payload) as Record<string,unknown>);
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     const rows = this.db
       .prepare('SELECT payload FROM canonical_records ORDER BY created_at DESC LIMIT ?')
@@ -593,6 +614,16 @@ class RemoteCanonicalStore implements CanonicalStore {
 
   async queryTable(table: string, limit = 1000): Promise<Record<string, unknown>[]> {
     return this.get<Record<string, unknown>[]>(`/query/${encodeURIComponent(table)}?limit=${limit}`);
+  }
+
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    // Separate versioned route; never trust a legacy remote query that ignores offset.
+    const result = await this.get<{schema:number; offset:number; limit:number; records: Record<string,unknown>[] }>(`/query-page/${encodeURIComponent(table)}?limit=${limit}&offset=${offset}`);
+    if (result.schema!==1 || result.offset!==offset || result.limit!==limit || !Array.isArray(result.records) || result.records.length>limit) {
+      throw new Error('Remote canonical pagination unavailable or invalid');
+    }
+    return result.records;
   }
 
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
@@ -839,6 +870,14 @@ export class UpstashCanonicalStore implements CanonicalStore {
     if (limit <= 0) return [];
     const ids = await this.client.zrangeRev(this.tableKey(table), 0, limit - 1);
     return this.readMany(ids.map((id) => this.recordKey(table, id)));
+  }
+
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const ids=await this.client.zrangeRev(this.tableKey(table),offset,offset+limit-1);
+    const records=await this.readMany(ids.map(id=>this.recordKey(table,id)));
+    if(records.length!==ids.length || records.some((record,i)=>record.id!==ids[i])) throw new Error('Incomplete canonical page');
+    return records;
   }
 
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {

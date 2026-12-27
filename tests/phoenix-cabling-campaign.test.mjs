@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resetCanonicalStore } from '../lib/canonical-store.ts';
+import { getCanonicalStore, resetCanonicalStore } from '../lib/canonical-store.ts';
 import { GET as leadHealth, POST as leadPost } from '../app/api/phoenix-cabling-lead/route.ts';
 import { GET as guideGet } from '../app/api/phoenix-cabling-guide/route.ts';
 
@@ -137,6 +137,12 @@ console.log('Phoenix cabling lead funnel contract tests passed.');
     assert.equal(responses.filter(v => v.nurtureStatus === 'accepted').length, 1);
     assert.equal(responses.filter(v => v.nurtureStatus === 'already_claimed').length, 2);
     assert.equal(responses.every(v => v.receiptSent === true), true, 'guide receipts remain available');
+    const opportunities = await getCanonicalStore().queryTable('opportunities',100);
+    assert.equal(opportunities.length,3,'each actual cabling submission has a canonical opportunity');
+    assert.ok(opportunities.every(o=>o.lane==='Dispatch' && o.routing_status==='validated_selection' && o.selected_lane==='Dispatch'));
+    assert.equal((await getCanonicalStore().queryTable('dispatches',100)).length,3);
+    const reviews = await getCanonicalStore().queryTable('reviews',100);
+    assert.ok(reviews.every(r=>r.routing_status==='validated_selection' && r.selected_lane==='Dispatch'),'campaign must not create contradictory uncertain service review records');
 
     const internal = await submit('dispatch@alreadyherellc.com');
     const internalResult = await internal.json();

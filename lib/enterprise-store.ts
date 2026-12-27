@@ -132,6 +132,11 @@ class SqliteEnterpriseStore implements EnterpriseStore {
     this.migrate();
   }
 
+  checkReadiness(): void {
+    // Verify the expected durable table with a bounded, indexed probe.
+    this.db.prepare('SELECT itemId FROM enterprise_queue LIMIT 1').get();
+  }
+
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS enterprise_queue (
@@ -324,6 +329,14 @@ export function getEnterpriseStore(): EnterpriseStore {
   }
   sharedStore = new MemoryEnterpriseStore();
   return sharedStore;
+}
+
+export async function checkEnterpriseStoreReadiness(): Promise<void> {
+  const store = getEnterpriseStore();
+  if (!(store instanceof DurableEnterpriseStore || store instanceof SqliteEnterpriseStore)) {
+    throw new Error('Durable enterprise store unavailable');
+  }
+  await store.checkReadiness();
 }
 
 export function resetEnterpriseStore(): void {
