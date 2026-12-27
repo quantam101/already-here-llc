@@ -1,3 +1,4 @@
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 import { randomUUID } from 'node:crypto';
 import { canonicalId } from '@/lib/canonical-ids';
 import { NextResponse } from 'next/server';
@@ -166,6 +167,7 @@ async function sendFormspree(record: Record<string, string>): Promise<void> {
 }
 export async function POST(request: Request) {
   const headers = { 'Cache-Control': 'no-store' };
+  if (isPreviewIsolation()) return NextResponse.json({message:'Campaign delivery disabled in isolated preview.'},{status:403,headers});
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
     return NextResponse.json({ message: 'Expected JSON.' }, { status: 415, headers });
   }
@@ -297,6 +299,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true, leadId, guideUrl: GUIDE_PATH, receiptSent, marketingEnrolled, nurtureStatus }, { status: 201, headers });
 }
 export async function GET() {
+  if(isPreviewIsolation()) return NextResponse.json({service:'phoenix-cabling-lead',status:'ok',previewOnly:true,emailDeliveryAvailable:false,fallbackAvailable:false,automatedMarketingEnabled:false,smsEnabled:false},{headers:{'Cache-Control':'no-store'}});
   return NextResponse.json({
     service: 'phoenix-cabling-lead', status: 'ok',
     emailDeliveryAvailable: Boolean(process.env.RESEND_API_KEY && process.env.DISPATCH_TO_EMAIL),

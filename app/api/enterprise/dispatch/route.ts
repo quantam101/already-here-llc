@@ -1,3 +1,4 @@
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ function isValidKey(provided: string | null): boolean {
 }
 
 export async function POST(request: Request) {
+  if (isPreviewIsolation()) return NextResponse.json({ok:false,error:'External objective routing disabled in isolated preview'},{status:403,headers:{'Cache-Control':'no-store'}});
   const provided = request.headers.get('x-internal-api-key');
   if (!isValidKey(provided)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

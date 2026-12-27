@@ -169,7 +169,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
-      const payload = (await response.json().catch(() => null)) as { message?: string; reviewRequired?: boolean; code?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { message?: string; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
       if (response.status === 400 || payload?.code === 'submission_key_conflict') {
         setState({ error: payload?.message || 'Please check your service request.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
@@ -178,7 +178,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
         serverMessage = payload?.message || 'The server did not confirm this dispatch.';
         throw new Error(serverMessage);
       }
-      trackAnalyticsEvent('generate_lead', {
+      if (!payload?.previewOnly) trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
         service_type: String(formData.get('serviceType') ?? 'unspecified')
@@ -186,7 +186,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       form.reset();
       intentKey.current = null;
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
-      router.push(payload?.reviewRequired ? '/thank-you?intake=review' : '/thank-you');
+      router.push(payload?.previewOnly ? '/thank-you?intake=preview' : payload?.reviewRequired ? '/thank-you?intake=review' : '/thank-you');
     } catch (error) {
       const result = await queueDispatchSubmission(formData);
       const queued = result.status === 'saved' ? result.record : null;

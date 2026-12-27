@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore, isPreviewFixtureEmail } from '@/lib/preview-isolation';
 import { NextResponse } from 'next/server';
 import { createHash, randomUUID } from 'node:crypto';
 import { isOperatorAuthorized } from '@/lib/internal-auth';
@@ -131,6 +132,8 @@ export async function POST(request: Request) {
   }
   const raw = rawBody as Record<string, unknown>;
   const declaredInput = inputFromBody(raw);
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) return NextResponse.json({ok:false,error:'Isolated preview store unavailable'},{status:503});
+  if (isPreviewIsolation() && !isPreviewFixtureEmail(declaredInput.email ?? '')) return NextResponse.json({ok:false,error:'Preview accepts synthetic .invalid email addresses only.'},{status:400});
   const suppliedKey = request.headers.get('idempotency-key') || asString(raw.idempotencyKey,128);
   if ((process.env.NODE_ENV === 'production' || suppliedKey) && !/^[A-Za-z0-9_-]{16,128}$/.test(suppliedKey)) {
     return NextResponse.json({ok:false,error:'A valid Idempotency-Key (16–128 letters, digits, underscore, or hyphen) is required'}, {status:400});

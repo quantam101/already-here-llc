@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 
 interface Props {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -13,6 +14,7 @@ export default async function ThankYouPage({ searchParams }: Props) {
   const params = await searchParams;
   const download = getParam(params, 'download');
   const offer = getParam(params, 'offer');
+  const previewOnly = isPreviewIsolation() && getParam(params,'intake') === 'preview';
   const reviewOnly = getParam(params, 'intake') === 'review';
   const paymentSucceeded = getParam(params, 'payment') === 'success';
 
@@ -24,7 +26,7 @@ export default async function ThankYouPage({ searchParams }: Props) {
     { label: 'Contractor quote-to-cash checklist', slug: 'quote-to-cash-checklist', source: 'md' }
   ] : null;
 
-  const heading = fieldOpsDownloads
+  const heading = previewOnly ? 'Synthetic preview request recorded.' : fieldOpsDownloads
     ? 'Your field operations templates.'
     : offer === 'field-operations-workflow-review' || offer === 'equipment-lifecycle-assessment'
       ? 'Scope received.'
@@ -32,14 +34,14 @@ export default async function ThankYouPage({ searchParams }: Props) {
         ? 'Payment received.'
         : reviewOnly ? 'Request received for service review.' : 'Submission received.';
 
-  const body = fieldOpsDownloads
+  const body = previewOnly ? 'This record was saved in the isolated preview. No email, external action, customer request, or technician dispatch was sent.' : fieldOpsDownloads
     ? 'Open each ready-to-use form, replace the company logo, details and theme, enter your record, and save an editable copy or print a PDF. Raw import files are still available. Your Stripe receipt, not this download link, confirms any purchase.'
     : paymentSucceeded && !offer
       ? 'Thank you. Your payment went through, and Stripe will email your receipt. Already Here LLC will follow up to confirm scheduling and next steps.'
       : reviewOnly ? 'Your request was saved for a team member to confirm the correct service. No technician has been dispatched. Keep any original attachments until the reviewer requests them.'
       : 'The dispatch request has been submitted. If the coverage fit and schedule alignment are workable, the next step is dispatch confirmation.';
 
-  const eyebrow = fieldOpsDownloads ? 'Template library' : paymentSucceeded && !offer ? 'Payment confirmed' : 'Submission received';
+  const eyebrow = previewOnly ? 'Preview only' : fieldOpsDownloads ? 'Template library' : paymentSucceeded && !offer ? 'Payment confirmed' : 'Submission received';
 
   return (
     <div className="container-shell py-20 lg:py-28">

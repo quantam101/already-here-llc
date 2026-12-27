@@ -40,7 +40,7 @@ try {
   assert.equal(outcomes.filter(x=>x==='conflict').length,1);
   run('stale');run('read');
   assert.notEqual(buildEnterpriseItem({title:'same long title that exceeds forty-eight characters in legacy slug one',body:'A'}).itemId,buildEnterpriseItem({title:'same long title that exceeds forty-eight characters in legacy slug two',body:'B'}).itemId);
-  process.env.VERCEL='1';process.env.ENTERPRISE_STORE_TYPE='memory';
+  process.env.VERCEL='1';process.env.VERCEL_ENV='production';process.env.ENTERPRISE_STORE_TYPE='memory';
   delete process.env.UPSTASH_REDIS_REST_URL;delete process.env.UPSTASH_REDIS_REST_TOKEN;
   assert.throws(()=>getEnterpriseStore(),/Durable enterprise store unavailable/i);
   process.env.AHFOS_INTERNAL_API_KEY='synthetic-key';

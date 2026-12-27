@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore } from './preview-isolation';
 import { canonicalId } from './canonical-ids';
 import { getRedis } from './redis';
 import type { Redis } from '@upstash/redis';
@@ -105,6 +106,8 @@ function upstashKeyPrefix(): string {
 }
 
 function shouldUseRemote(): { url: string; apiKey: string } | undefined {
+  // A preview must not select inherited production OCI credentials.
+  if (isPreviewIsolation()) return undefined;
   const url = process.env.OCI_CANONICAL_URL?.trim();
   const apiKey = process.env.OCI_CANONICAL_API_KEY?.trim();
   if (url && apiKey) return { url: url.replace(/\/$/, ''), apiKey };
@@ -899,6 +902,7 @@ export class UpstashCanonicalStore implements CanonicalStore {
 let sharedStore: CanonicalStore | undefined;
 
 export function getCanonicalStore(): CanonicalStore {
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) throw new Error('Isolated preview store unavailable');
   if (sharedStore) return sharedStore;
   const remoteConfig = shouldUseRemote();
   if (remoteConfig) {

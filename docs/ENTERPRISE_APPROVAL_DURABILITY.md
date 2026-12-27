@@ -28,3 +28,12 @@ The legacy SQLite schema is retained. Raw legacy approval rows are not overwritt
 
 ## Release boundary
 This candidate is not a production release. Remote GitHub CI, review of the entire exact candidate tree (including the underlying unmerged enterprise-hardening work), actual configured data-store verification and hosted/mobile acceptance are separate gates. No customer dispatch, paid provider call, subscription, credentials, or production phone path may be changed by testing. If any gate remains unresolved, leave the original PR and candidate unmerged.
+
+
+## Isolated hosted preview release gate
+
+Vercel Preview (including an unknown hosted deployment environment) automatically disables outbound delivery. The preview proxy allows only the reviewed dispatch, JSON intake, enterprise orchestration and approval routes, plus explicitly read-only campaign/guide status. Other API calls and server-action methods fail closed; protected operator pages other than the approvals view are blocked. Client analytics/network destinations are removed from the preview CSP.
+
+The isolated preview requires explicit Upstash modes and a dedicated ah-preview-* canonical namespace. Preview ignores any inherited OCI endpoint rather than using the production graph. Synthetic dispatch requests require example.invalid addresses (or another .invalid domain) and no attachments; the server returns preview_canonical_only with a durable row/readback and explicitly no provider receipt. Both known services and unresolved review records may be tested, but neither can create a live dispatch, email or nurture event. A preview receipt is explicitly labeled in the thank-you page; marketing analytics do not run for preview submissions. Other unreviewed external actions remain blocked.
+
+Production remains unchanged when Vercel identifies the deployment as production. A trusted AH_PREVIEW_ISOLATION=1 environment flag can explicitly fence delivery for another isolated test deployment. Do not turn this off to test a live provider and never use production customer data. Before merge verify the preview's exact deployed tree, protected and public route semantics, isolated store readback and no outbound attempts. Tests exercise inherited provider/OCI credentials, preview tenant rejection, duplicate receipt handling, and production routing behavior under mocks. The free restored Redis database continues to require owner-approved production cutover and review of the incomplete historical backup evidence.

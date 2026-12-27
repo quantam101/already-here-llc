@@ -1,18 +1,20 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { isPreviewIsolation, previewAccess } from './lib/preview-isolation';
 import { decideRoute, isAuthorizedBasic, OPS_PORTAL_AUTH_REALM } from './lib/route-policy';
 
 function applySecurityHeaders(response: NextResponse) {
   // Keep the default policy restrictive while explicitly allowing the two
   // analytics providers used by the production site. GA4 remains inert unless
   // NEXT_PUBLIC_GA4_MEASUREMENT_ID contains an authorized G-... stream ID.
+  const preview = isPreviewIsolation();
   const csp = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cloud.umami.is https://www.googletagmanager.com",
+    preview ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cloud.umami.is https://www.googletagmanager.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://www.google-analytics.com https://*.google-analytics.com",
+    preview ? "img-src 'self' data: blob:" : "img-src 'self' data: blob: https://www.google-analytics.com https://*.google-analytics.com",
     "font-src 'self'",
-    "connect-src 'self' https://cloud.umami.is https://www.google-analytics.com https://*.google-analytics.com https://region1.google-analytics.com",
+    preview ? "connect-src 'self'" : "connect-src 'self' https://cloud.umami.is https://www.google-analytics.com https://*.google-analytics.com https://region1.google-analytics.com",
     "media-src 'self'",
     "object-src 'none'",
     "frame-ancestors 'none'",
@@ -38,7 +40,12 @@ function markPrivate(response: NextResponse) {
 }
 
 export function proxy(request: NextRequest) {
+  const access = previewAccess(request.nextUrl.pathname, request.method, request.nextUrl.searchParams);
+  if (access !== 'allow') return applySecurityHeaders(markPrivate(NextResponse.json({ok:false,error:access==='blocked'?'External or unreviewed action disabled in isolated preview':'Isolated preview store unavailable'}, {status:access==='blocked'?403:503})));
   const decision = decideRoute(request.nextUrl.pathname);
+  if (isPreviewIsolation() && decision.kind==='protected' && request.nextUrl.pathname.toLowerCase().replace(/\/+$/, '') !== '/command-center/approvals') {
+    return applySecurityHeaders(markPrivate(new NextResponse('Unreviewed operator route disabled in isolated preview', {status:403})));
+  }
 
   if (decision.kind === 'retired') {
     const target = request.nextUrl.clone();

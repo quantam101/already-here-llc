@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore } from './preview-isolation';
 import type { Database } from 'better-sqlite3';
 import { createRequire } from 'node:module';
 import { getRedis } from './redis';
@@ -311,6 +312,7 @@ class SqliteEnterpriseStore implements EnterpriseStore {
 let sharedStore: EnterpriseStore | undefined;
 
 export function getEnterpriseStore(): EnterpriseStore {
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) throw new Error('Isolated preview store unavailable');
   if (sharedStore) return sharedStore;
   const explicit = process.env.ENTERPRISE_STORE_TYPE?.trim().toLowerCase();
   const redis = getRedis();

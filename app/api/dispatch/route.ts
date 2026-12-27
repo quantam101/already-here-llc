@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore, isPreviewFixtureEmail } from '@/lib/preview-isolation';
 import { createHash, randomUUID } from 'crypto';
 import { after, NextResponse } from 'next/server.js';
 import { buildRevenueIntakeProof, validatedServiceLane } from '@/lib/revenue-command-intake';
@@ -55,7 +56,7 @@ async function isRateLimited(key: string): Promise<boolean> {
   if (process.env.NODE_ENV === 'production' && !redis) throw new Error('Shared rate limiter is not configured');
   if (redis) {
     const bucket = Math.floor(Date.now() / rateLimitWindowMs);
-    const redisKey = `dispatch:rate:${bucket}:${key}`;
+    const redisKey = `${isPreviewIsolation() ? process.env.CANONICAL_REDIS_PREFIX + ':' : ''}dispatch:rate:${bucket}:${key}`;
     const [count] = await redis.multi().incr(redisKey).expire(redisKey, 120).exec<[number, number]>();
     return count > rateLimitMax;
   }
@@ -421,6 +422,8 @@ async function deliverDispatch(formData: FormData, dispatchId: string, hasResend
 }
 
 export async function POST(request: Request) {
+  const previewOnly = isPreviewIsolation();
+  if (previewOnly && !hasIsolatedPreviewStore()) return NextResponse.json({message:'Isolated preview store unavailable.'},{status:503});
   const clientKey = getClientKey(request);
   if (process.env.NODE_ENV === 'production' && clientKey === 'unknown') {
     return NextResponse.json({ message: 'Dispatch protection is temporarily unavailable.' }, { status: 503 });
@@ -434,18 +437,20 @@ export async function POST(request: Request) {
   const formData = await request.formData();
   const validationError = validateFormData(formData);
   if (validationError) return NextResponse.json({ message: validationError }, { status: 400 });
+  if (previewOnly && !isPreviewFixtureEmail(asCleanString(formData,'email'))) return NextResponse.json({message:'Preview accepts synthetic .invalid email addresses only.'},{status:400});
+  if (previewOnly && getAttachmentFile(formData)) return NextResponse.json({message:'Preview does not accept attachments.'},{status:400});
 
   const url = new URL(request.url);
   const localProofMode = process.env.NODE_ENV !== 'production' && (request.headers.get('x-ah-local-proof') === 'true' || url.searchParams.get('mode') === 'local-proof');
-  const hasResend = !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
-  const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
+  const hasResend = !previewOnly && !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
+  const hasFormspree = !previewOnly && !!process.env.FORMSPREE_ENDPOINT;
   const rawIdempotencyKey = asCleanString(formData, 'idempotencyKey');
   const idempotencyKey = idempotencyKeyPattern.test(rawIdempotencyKey) ? rawIdempotencyKey : '';
   const dispatchId = idempotencyKey ? `AH-${idempotencyKey}` : generateDispatchId();
   const triage = buildDispatchTriage(formData);
   const revenueSpine = buildRevenueSpineProof(dispatchId, formData, idempotencyKey || undefined);
   const reviewOnly = revenueSpine.lane !== 'Dispatch';
-  if ((reviewOnly || !localProofMode) && !idempotencyKey) return NextResponse.json({ message: 'A valid submission key is required. Refresh and retry.' }, { status: 400 });
+  if ((previewOnly || reviewOnly || !localProofMode) && !idempotencyKey) return NextResponse.json({ message: 'A valid submission key is required. Refresh and retry.' }, { status: 400 });
   if (process.env.NODE_ENV === 'production' && !isCanonicalStoreDurable()) {
     return NextResponse.json({ message: 'Durable dispatch intake is unavailable.', dispatchId }, { status: 503 });
   }
@@ -468,7 +473,9 @@ export async function POST(request: Request) {
     message: 'Submission already received.',
     delivery: prior?.delivery,
     requesterReceiptConfirmed: prior?.requester_receipt_confirmed ?? null,
-    reviewRequired: prior?.delivery === 'canonical_review_only'
+    reviewRequired: prior?.delivery === 'canonical_review_only' || prior?.delivery === 'preview_canonical_only',
+    previewOnly: prior?.delivery === 'preview_canonical_only',
+    ...(prior?.delivery === 'preview_canonical_only' ? { persistedExternally: false } : {})
   });
   let idempotencyClaimed = false;
   if (idempotencyKey) {
@@ -489,7 +496,8 @@ export async function POST(request: Request) {
       const prior = await store.getRecord(idempotencyTable, idempotencyKey).catch(() => undefined);
       if (!prior) return NextResponse.json({ message: 'Receipt temporarily unavailable. Retry with the same key.' }, { status: 503 });
       if (prior.promotion_fingerprint !== fingerprint) return conflict();
-      if(prior.dispatch_id!==dispatchId || !['resend','formspree','canonical_review_only',...(localProofMode?['local_proof_only']:[])].includes(String(prior.delivery)))return reconciliationHold();
+      if(prior.dispatch_id!==dispatchId || !['resend','formspree','canonical_review_only',...(localProofMode?['local_proof_only']:[]),...(previewOnly?['preview_canonical_only']:[])].includes(String(prior.delivery)))return reconciliationHold();
+      if(previewOnly && prior.delivery!=='preview_canonical_only')return reconciliationHold();
       if(prior.delivery==='resend' && (typeof prior.provider_receipt!=='string' || !prior.provider_receipt.trim() || prior.provider_confirmed!==true))return reconciliationHold();
       if(prior.delivery==='formspree' && prior.provider_confirmed!==true)return reconciliationHold();
       return deduplicatedResponse(prior);
@@ -527,13 +535,24 @@ export async function POST(request: Request) {
   // Never rewrite a possibly delivered intake during recovery. The guard is
   // independent of receipt settlement and uses a distinct globally unique ID.
   const providerIntentId = `provider-${idempotencyKey}`;
-  if (!reviewOnly && !localProofMode) {
+  if (!reviewOnly && !localProofMode && !previewOnly) {
     try {
       if (await store.getRecord('dispatch_provider_intent', providerIntentId)) return reconciliationHold();
     } catch { return NextResponse.json({message:'Dispatch reservation unavailable.'},{status:503}); }
   }
   const writeResult = await store.executeWrites(revenueSpine.databaseReadyWrites);
   if (!writeResult.ok) return NextResponse.json({ message: 'Dispatch intake could not be recorded.', dispatchId }, { status: 503 });
+
+  if (previewOnly) {
+    // No provider branch, nurture, external notification, or live dispatch receipt.
+    // The actual classification and canonical graph still use the isolated store.
+    const confirmed = (await Promise.all(revenueSpine.databaseReadyWrites.map(w=>store.getRecord(w.table,w.id).catch(()=>undefined)))).every(Boolean);
+    if (!confirmed) return NextResponse.json({message:'Preview graph receipt unconfirmed.',dispatchId},{status:503});
+    const settled = await settleIdempotencyKey({status:'done',dispatch_id:dispatchId,delivery:'preview_canonical_only',completed_at:new Date().toISOString()});
+    if (!settled) return NextResponse.json({message:'Preview receipt unconfirmed.',dispatchId},{status:503});
+    return NextResponse.json({ok:true,dispatchId,delivery:'preview_canonical_only',previewOnly:true,reviewRequired:true,
+      persistedExternally:false,recordLocation:'isolated_preview_canonical_store',message:'Synthetic preview record saved. No external delivery or technician dispatch.'});
+  }
 
   if (reviewOnly) {
     // Existing canonical review record only. Never call dispatch delivery, nurture
@@ -651,6 +670,7 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
+  if(isPreviewIsolation()) return NextResponse.json({ok:true,status:'ok',service:'dispatch',delivery:'preview_canonical_only',previewOnly:true,externalDeliveryEnabled:false,isolatedStoreConfigured:hasIsolatedPreviewStore()},{headers:{'Cache-Control':'no-store'}});
   const hasResend = !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
   const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
   const delivery = hasResend ? 'resend' : hasFormspree ? 'formspree' : 'local_proof_only';
