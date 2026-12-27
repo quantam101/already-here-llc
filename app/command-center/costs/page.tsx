@@ -5,9 +5,9 @@ import { getLevel4RuntimeSnapshot } from '@/lib/level4-resiliency';
 
 export const dynamic = 'force-dynamic';
 
-export default function Page() {
+export default async function Page() {
   const fleet = getFleetSummary();
-  const enterprise = getEnterpriseStore().getStats();
+  const enterprise = await Promise.resolve().then(() => getEnterpriseStore().getStats()).catch(() => null);
   const runtime = getLevel4RuntimeSnapshot();
   const missingProviders = Object.entries(runtime.providers).filter(([, status]) => status === 'missing').map(([name]) => name);
 
@@ -19,7 +19,7 @@ export default function Page() {
       <section className="grid gap-4 md:grid-cols-3">
         <article className="card p-4"><p className="text-sm text-slate-500">Fleet max cost cap</p><p className="text-2xl font-semibold">${fleet.maxCostUsd}</p></article>
         <article className="card p-4"><p className="text-sm text-slate-500">Max runs/day cap</p><p className="text-2xl font-semibold">{fleet.maxRunsPerDay}</p></article>
-        <article className="card p-4"><p className="text-sm text-slate-500">Enterprise events</p><p className="text-2xl font-semibold">{enterprise.eventCount}</p></article>
+        <article className="card p-4"><p className="text-sm text-slate-500">Enterprise events</p><p className="text-2xl font-semibold">{enterprise?.eventCount ?? 'Unavailable'}</p></article>
       </section>
       <section className="card mt-6 p-5">
         <h2 className="text-lg font-semibold">Provider availability</h2>

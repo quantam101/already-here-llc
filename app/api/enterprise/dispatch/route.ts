@@ -33,8 +33,9 @@ export async function POST(request: Request) {
   }
 
   const { objective, estimatedValue, source } = parseResult.data;
+  try {
   const dispatch = await dispatchObjective(objective, estimatedValue, source);
-  const result = runEnterpriseOperation({
+  const result = await runEnterpriseOperation({
     operation: dispatch.operation,
     title: dispatch.title,
     body: dispatch.body,
@@ -43,4 +44,5 @@ export async function POST(request: Request) {
   });
 
   return NextResponse.json({ ...result, dispatch });
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }

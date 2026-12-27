@@ -162,6 +162,8 @@ class MemoryCanonicalStore implements CanonicalStore {
   async claimEvent(table: string, id: string, record: Record<string, unknown>, opts: { leaseMs: number }): Promise<'claimed' | 'done' | 'in_progress'> {
     const key = this.key(table, id);
     const existing = this.records.get(key);
+    if (existing && typeof record.promotion_fingerprint === 'string' &&
+        existing.promotion_fingerprint !== record.promotion_fingerprint) return 'in_progress';
     if (existing?.status === 'done') return 'done';
     if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) return 'in_progress';
     this.records.set(key, { ...record, id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1 });
@@ -317,7 +319,9 @@ class SqliteCanonicalStore implements CanonicalStore {
       const row = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name = ? AND id = ?').get(table, id) as { payload: string } | undefined;
       const existing = row ? JSON.parse(row.payload) as Record<string, unknown> : undefined;
       let outcome: 'claimed' | 'done' | 'in_progress' = 'claimed';
-      if (existing?.status === 'done') outcome = 'done';
+      if (existing && typeof record.promotion_fingerprint === 'string' &&
+          existing.promotion_fingerprint !== record.promotion_fingerprint) outcome = 'in_progress';
+      else if (existing?.status === 'done') outcome = 'done';
       else if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) outcome = 'in_progress';
       if (outcome === 'claimed') {
         const now = isoNow();

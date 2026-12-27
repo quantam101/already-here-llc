@@ -23,9 +23,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const store = getEnterpriseStore();
-  const pending = store.getQueueByPriority().filter((item) => item.status === 'new');
-  return NextResponse.json({ ok: true, count: pending.length, pending });
+  try {
+    const pending = (await getEnterpriseStore().getQueueByPriority()).filter(item => item.status === 'new' || item.status === 'ranked');
+    return NextResponse.json({ ok:true,count:pending.length,pending }, {headers:{'Cache-Control':'private, no-store'}});
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }
 
 export async function POST(request: Request) {
@@ -39,20 +40,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid input', issues: parseResult.error.issues }, { status: 400 });
   }
 
-  const store = getEnterpriseStore();
-  const updated = store.updateQueueItem(parseResult.data.itemId, { status: parseResult.data.status });
-  if (!updated) {
-    return NextResponse.json({ error: 'Item not found' }, { status: 404 });
+  try {
+    const updated = await getEnterpriseStore().updateQueueItem(parseResult.data.itemId,{status:parseResult.data.status});
+    if (!updated) return NextResponse.json({ok:false,error:'Item not found'},{status:404,headers:{'Cache-Control':'private, no-store'}});
+    return NextResponse.json({ok:true,item:updated},{headers:{'Cache-Control':'private, no-store'}});
+  } catch (error) {
+    const conflict = error instanceof Error && error.message === 'Approval already decided';
+    return NextResponse.json({ok:false,error:conflict?'Approval already decided':'Durable enterprise store unavailable'},
+      {status: conflict ? 409 : 503, headers:{'Cache-Control':'private, no-store'}});
   }
-
-  store.appendEvent({
-    eventId: `evt-approval-${Date.now()}`,
-    agentId: 'owner_approval_gate',
-    operation: 'approval_decision',
-    summary: `Item ${updated.itemId} marked ${updated.status}`,
-    payload: { itemId: updated.itemId, status: updated.status },
-    timestamp: new Date().toISOString(),
-  });
-
-  return NextResponse.json({ ok: true, item: updated });
 }

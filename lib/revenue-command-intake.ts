@@ -34,6 +34,8 @@ export interface RevenueIntakeProof {
   intakeId: string;
   lane: IntakeLane;
   priority: IntakePriority;
+  routingStatus: 'validated_selection' | 'needs_service_review';
+  suggestedLane: IntakeLane | null;
   score: number;
   persistedExternally: false;
   externalActions: 'blocked_by_default';
@@ -203,31 +205,21 @@ function hasDigitalOutageContext(value: string): boolean {
 
 type ClassifiedLane = Exclude<IntakeLane, 'AI lead capture'>;
 
-const CONTROLLED_DISPATCH_SERVICE_TYPES = new Set([
-  'managed it / recurring support',
-  'remote support / administration',
-  'onsite smart hands / break-fix',
-  'network / server / infrastructure',
-  'project / rollout / remediation',
-  'pos / retail store tech',
-  'healthcare / controlled environment'
-]);
-
-function explicitServiceLane(serviceType: string): ClassifiedLane | null {
-  serviceType = serviceType.replace(/_/g, ' ');
-  if (!serviceType || containsTerm(serviceType, 'not sure')) return null;
-  if (containsAnyTerm(serviceType, ['autoworks', 'mechanic', 'vehicle diagnostic', 'fleet maintenance', 'pre purchase inspection'])) return 'AutoWorks';
-  if (containsAnyTerm(serviceType, ['hauling', 'junk removal', 'cleanout'])) return 'Hauling';
-  if (containsAnyTerm(serviceType, ['procurement', 'government contracting', 'rfq', 'bid'])) return 'Procurement';
-  if (containsAnyTerm(serviceType, ['affiliate', 'digital product', 'digital download', 'product proof'])) return 'Product / Affiliate';
-  const normalized = serviceType.replace(/\s+/g, ' ').trim();
-  if (CONTROLLED_DISPATCH_SERVICE_TYPES.has(normalized)) return 'Dispatch';
-  if (containsAnyTerm(serviceType, ['smart hands', 'technical field operations', 'network', 'server', 'infrastructure', 'onsite', 'break-fix', 'managed it', 'remote support', 'rollout', 'retail store tech', 'healthcare'])) return 'Dispatch';
-  return null;
+// Exact allow-listed labels only; free text remains advisory.
+const SERVICE_SELECTIONS: ReadonlyArray<readonly [ClassifiedLane, readonly string[]]> = [
+  ['Dispatch', ['managed it / recurring support','remote support / administration','onsite smart hands / break-fix','network / server / infrastructure','project / rollout / remediation','pos / retail store tech','healthcare / controlled environment','technical field operations','smart hands','dispatch','remote team support','smart-hands / remote team support']],
+  ['AutoWorks', ['autoworks diagnostic','autoworks','vehicle diagnostic','fleet maintenance','pre purchase inspection']],
+  ['Hauling', ['hauling cleanout','hauling','junk removal']],
+  ['Procurement', ['procurement / government contracting support','rfq procurement target','rfq target','procurement review','procurement']],
+  ['Product / Affiliate', ['digital product proof','product / affiliate','digital product','affiliate']]
+];
+export function validatedServiceLane(serviceType: unknown): ClassifiedLane | null {
+  if (typeof serviceType !== 'string') return null;
+  return SERVICE_SELECTIONS.find(([, labels]) => labels.includes(serviceType.trim().toLowerCase()))?.[0] ?? null;
 }
 
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
-  const serviceLane = explicitServiceLane((input.serviceType || '').toLowerCase());
+  const serviceLane = validatedServiceLane(input.serviceType);
   if (serviceLane) return serviceLane;
 
   const content = `${input.title} ${input.body}`.toLowerCase();
@@ -325,7 +317,10 @@ function moduleWrite(lane: IntakeLane, opportunityId: string, contactId: string,
 
 export function buildRevenueIntakeProof(input: RevenueIntakeInput, dedupeKey?: string): RevenueIntakeProof {
   const submittedAt = input.submittedAt || new Date().toISOString();
-  const lane = classifyRevenueIntake(input);
+  const selectedLane = validatedServiceLane(input.serviceType);
+  const lane = selectedLane ?? 'AI lead capture';
+  const routingStatus = selectedLane ? 'validated_selection' : 'needs_service_review';
+  const suggestedLane = selectedLane ? null : classifyRevenueIntake(input);
   const { priority, score } = scoreRevenueIntake(input, lane);
   const normalizedEmail = normalizeEmail(input.email);
   const normalizedPhone = normalizePhone(input.phone);
@@ -350,20 +345,20 @@ export function buildRevenueIntakeProof(input: RevenueIntakeInput, dedupeKey?: s
   const writes: DatabaseReadyWrite[] = [
     { table: 'organizations', id: organizationId, action: 'insert', record: { id: organizationId, name: input.company || 'Unknown Organization', domain: normalizedDomain || null, organization_type: 'lead_source', source: input.source, source_id: input.sourceId || null, aliases: [input.company, normalizedDomain].filter(Boolean), service_area: input.location || null, created_at: submittedAt, updated_at: submittedAt } },
     { table: 'contacts', id: contactId, action: 'insert', record: { id: contactId, organization_id: organizationId, full_name: input.fullName || 'Unknown Contact', email: normalizedEmail || null, phone: normalizedPhone || null, source: input.source, source_id: input.sourceId || null, channel: input.channel || 'unknown', aliases: [input.fullName, normalizedEmail, normalizedPhone].filter(Boolean), consent_status: 'unknown', created_at: submittedAt, updated_at: submittedAt } },
-    { table: 'leads', id: leadId, action: 'insert', record: { id: leadId, contact_id: contactId, organization_id: organizationId, source_channel: input.source, lane, title: input.title, body: input.body, raw_payload_json: JSON.stringify(input), status: 'new', created_at: submittedAt, updated_at: submittedAt } },
-    { table: 'opportunities', id: opportunityId, action: 'insert', record: { id: opportunityId, lead_id: leadId, lane, revenue_lane_supported: lane, estimated_value_cents: input.estimatedValueCents || 0, priority, score, blocker: 'Owner review required before external action.', next_action: 'Review, pass, reply draft, quote draft, schedule draft, or prove locally.', status: 'queued_for_review', recommended_follow_up_date: '2026-06-19', created_at: submittedAt, updated_at: submittedAt } },
+    { table: 'leads', id: leadId, action: 'insert', record: { id: leadId, contact_id: contactId, organization_id: organizationId, source_channel: input.source, lane, routing_status: routingStatus, selected_lane: selectedLane, suggested_lane: suggestedLane, title: input.title, body: input.body, raw_payload_json: JSON.stringify(input), status: 'new', created_at: submittedAt, updated_at: submittedAt } },
+    { table: 'opportunities', id: opportunityId, action: 'insert', record: { id: opportunityId, lead_id: leadId, lane, routing_status: routingStatus, selected_lane: selectedLane, suggested_lane: suggestedLane, revenue_lane_supported: lane, estimated_value_cents: input.estimatedValueCents || 0, priority, score, blocker: selectedLane ? 'Owner review required before external action.' : 'Service selection needs human review; suggestion is not authorization.', next_action: selectedLane ? 'Review, pass, reply draft, quote draft, schedule draft, or prove locally.' : 'Confirm service lane before module work or communications.', status: 'queued_for_review', recommended_follow_up_date: '2026-06-19', created_at: submittedAt, updated_at: submittedAt } },
     { table: 'conversations', id: conversationId, action: 'insert', record: { id: conversationId, lead_id: leadId, contact_id: contactId, channel: input.source, transcript: input.body, summary: input.title, created_at: submittedAt, updated_at: submittedAt } },
-    { table: 'reviews', id: reviewId, action: 'insert', record: { id: reviewId, target_table: 'opportunities', target_id: opportunityId, action: 'review', decision: 'queued', persisted_externally: 0, approval_required: 1, created_at: submittedAt } },
-    { table: 'ai_actions', id: aiActionId, action: 'insert', record: { id: aiActionId, agent_id: agent.id, target_table: 'opportunities', target_id: opportunityId, action: agent.operation, result_json: JSON.stringify({ lane, priority, score }), persisted_externally: 0, approval_required: 1, created_at: submittedAt } },
+    { table: 'reviews', id: reviewId, action: 'insert', record: { id: reviewId, target_table: 'opportunities', target_id: opportunityId, action: 'review', decision: 'queued', routing_status: routingStatus, selected_lane: selectedLane, suggested_lane: suggestedLane, persisted_externally: 0, approval_required: 1, created_at: submittedAt } },
+    { table: 'ai_actions', id: aiActionId, action: 'insert', record: { id: aiActionId, agent_id: agent.id, target_table: 'opportunities', target_id: opportunityId, action: agent.operation, result_json: JSON.stringify({ lane, priority, score, routingStatus, suggestedLane }), persisted_externally: 0, approval_required: 1, created_at: submittedAt } },
     { table: 'analytics_events', id: analyticsId, action: 'insert', record: { id: analyticsId, source: input.source, module: lane, action: 'intake_captured', target_table: 'opportunities', target_id: opportunityId, conversion_value_cents: input.estimatedValueCents || 0, created_at: submittedAt } },
     { table: 'audit_logs', id: auditId, action: 'insert', record: { id: auditId, actor: 'revenue_command_intake_agent', action: 'capture_intake_local_proof', target_table: 'opportunities', target_id: opportunityId, risk_level: 'medium', allowed: 1, reason: 'Local database-ready proof only. External actions blocked.', created_at: submittedAt } },
-    { table: 'proof_of_work', id: proofId, action: 'insert', record: { id: proofId, opportunity_id: opportunityId, module: lane, proof_type: 'intake_to_database_ready_records', evidence_json: JSON.stringify([{ table: 'leads', id: leadId }, { table: 'opportunities', id: opportunityId }, { table: 'ai_actions', id: aiActionId }]), outcome_summary: 'Inbound intake normalized into owned database-ready records and assigned to a one-operation agent.', reusable_product_candidate: 1, created_at: submittedAt, updated_at: submittedAt } }
+    { table: 'proof_of_work', id: proofId, action: 'insert', record: { id: proofId, opportunity_id: opportunityId, module: lane, proof_type: 'intake_to_database_ready_records', evidence_json: JSON.stringify([{ table: 'leads', id: leadId }, { table: 'opportunities', id: opportunityId }, { table: 'ai_actions', id: aiActionId }]), outcome_summary: 'Inbound intake normalized into owned database-ready records and assigned to a one-operation agent.', reusable_product_candidate: selectedLane ? 1 : 0, created_at: submittedAt, updated_at: submittedAt } }
   ];
 
   const laneWrite = moduleWrite(lane, opportunityId, contactId, submittedAt, input);
   if (laneWrite) writes.push(laneWrite);
 
-  return { ok: true, service: 'already-here-revenue-command-intake', intakeId, lane, priority, score, persistedExternally: false, externalActions: 'blocked_by_default', assignedAgentId: agent.id, assignedAgentOperation: agent.operation, databaseReadyWrites: writes, proofOfWorkSummary: `${lane} intake normalized into ${writes.length} database-ready write(s), assigned to ${agent.name}, priority ${priority}.`, blockedExternalActions: BLOCKED_EXTERNAL_ACTIONS, nextLocalActions: ['review', 'pass', 'reply_draft_only', 'quote_draft_only', 'schedule_draft_only', 'prove_local_only'] };
+  return { ok: true, service: 'already-here-revenue-command-intake', intakeId, lane, priority, routingStatus, suggestedLane, score, persistedExternally: false, externalActions: 'blocked_by_default', assignedAgentId: agent.id, assignedAgentOperation: agent.operation, databaseReadyWrites: writes, proofOfWorkSummary: `${lane} intake normalized into ${writes.length} database-ready write(s), assigned to ${agent.name}, priority ${priority}.`, blockedExternalActions: BLOCKED_EXTERNAL_ACTIONS, nextLocalActions: ['review', 'pass', 'reply_draft_only', 'quote_draft_only', 'schedule_draft_only', 'prove_local_only'] };
 }
 
 export function buildRevenueCommandProofDemos(): RevenueIntakeProof[] {

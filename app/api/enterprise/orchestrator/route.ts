@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
+import { getEnterpriseStore } from '@/lib/enterprise-store';
 import {
   runEnterpriseOperation,
   ENTERPRISE_OPERATIONS,
@@ -91,7 +92,14 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const operation = toOperation(url.searchParams.get('operation'));
 
-  if (operation !== 'healthcheck_backend' && !isValidKey(request.headers.get('x-internal-api-key'))) {
+  if (operation === 'healthcheck_backend') {
+    // Public health checks do not enqueue data or expose approval records.
+    try {
+      await getEnterpriseStore().getStats();
+      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready'}, {headers:{'Cache-Control':'no-store'}});
+    } catch { return NextResponse.json({ok:false,service:'already-here-enterprise-orchestrator',status:'unavailable'}, {status:503,headers:{'Cache-Control':'no-store'}}); }
+  }
+  if (!isValidKey(request.headers.get('x-internal-api-key'))) {
     return unauthorized();
   }
 
@@ -109,8 +117,10 @@ export async function GET(request: Request) {
     return invalidInput(parseResult.error);
   }
 
-  const response = runEnterpriseOperation(parseResult.data);
-  return NextResponse.json(response);
+  try {
+    const response = await runEnterpriseOperation(parseResult.data);
+    return NextResponse.json(response, {headers:{'Cache-Control':'private, no-store'}});
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }
 
 export async function POST(request: Request) {
@@ -129,6 +139,8 @@ export async function POST(request: Request) {
     return invalidInput(parseResult.error);
   }
 
-  const response = runEnterpriseOperation(parseResult.data);
-  return NextResponse.json(response);
+  try {
+    const response = await runEnterpriseOperation(parseResult.data);
+    return NextResponse.json(response, {headers:{'Cache-Control':'private, no-store'}});
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }

@@ -69,7 +69,36 @@ const operatorSms = await smsPost(new Request('http://localhost/api/sms', {
   headers: { 'content-type': 'application/json', 'x-api-key': 'operator-test-internal-key' },
   body: smsPayload
 }));
-assert.equal(operatorSms.status, 503, 'authorized SMS reaches provider configuration check');
+assert.equal(operatorSms.status, 403, 'operator authentication alone cannot authorize paid SMS');
+assert.equal((await operatorSms.json()).code, 'sms_action_approval_required');
+
+// Provider credentials and a caller-provided approval flag must not permit a send.
+const savedFetch = globalThis.fetch;
+process.env.TWILIO_ACCOUNT_SID = 'synthetic-test-account';
+process.env.TWILIO_AUTH_TOKEN = 'synthetic-test-token';
+process.env.TWILIO_FROM_NUMBER = '+16025550101';
+let providerCalls = 0;
+globalThis.fetch = async () => { providerCalls += 1; throw new Error('No provider call permitted'); };
+try {
+  for (const payload of [
+    { to: '6025550100', body: 'synthetic test', referenceId: 'request-1' },
+    { to: '6025550100', body: 'synthetic test', referenceId: 'request-1', approved: true },
+    { to: '6025550100', body: 'changed body', approvalId: 'request-1' }
+  ]) {
+    const response = await smsPost(new Request('http://localhost/api/sms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'operator-test-internal-key' },
+      body: JSON.stringify(payload)
+    }));
+    assert.equal(response.status, 403);
+  }
+  assert.equal(providerCalls, 0, 'never send paid SMS without action-bound proof');
+} finally {
+  globalThis.fetch = savedFetch;
+  delete process.env.TWILIO_ACCOUNT_SID;
+  delete process.env.TWILIO_AUTH_TOKEN;
+  delete process.env.TWILIO_FROM_NUMBER;
+}
 
 
 const { GET: codexGet } = await import('../app/api/codex/route.ts');

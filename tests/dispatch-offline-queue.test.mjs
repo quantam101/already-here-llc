@@ -92,6 +92,22 @@ assert.equal(stats.queued, 0);
 assert.equal(stats.dead, 1);
 assert.equal(getDispatchQueueDepth(), 0, 'dead letters do not count as pending');
 
+// A fingerprint/key conflict is terminal for this intent. Preserve the exact
+// offline payload, never retry it or remint a key before human reconciliation.
+store.set(queueKey, JSON.stringify([{...record,status:'queued'}]));
+let conflictCalls=0;
+globalThis.fetch=async()=>{conflictCalls++;return Response.json({code:'submission_key_conflict'},{status:409});};
+assert.equal((await replayDispatchQueue()).attempted,1);
+const heldConflict=queuedRecords()[0];
+assert.equal(heldConflict.status,'dead');
+assert.equal(heldConflict.fields.idempotencyKey,record.fields.idempotencyKey);
+assert.equal(getDispatchQueueStats().blockedConflicts.length,1);
+assert.equal(getDispatchQueueStats().dead,0);
+assert.equal((await replayDispatchQueue()).attempted,0);
+assert.equal((await retryExhaustedDispatches()).attempted,0);
+assert.equal(conflictCalls,1);
+assert.deepEqual(queuedRecords()[0],heldConflict);
+
 // Recovery: a healthy endpoint replays a due record.
 store.set(queueKey, JSON.stringify([{ ...record, status: 'queued' }]));
 globalThis.fetch = async () => receipt(record.fields.idempotencyKey);

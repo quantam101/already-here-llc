@@ -13,6 +13,7 @@ export default async function ThankYouPage({ searchParams }: Props) {
   const params = await searchParams;
   const download = getParam(params, 'download');
   const offer = getParam(params, 'offer');
+  const reviewOnly = getParam(params, 'intake') === 'review';
   const paymentSucceeded = getParam(params, 'payment') === 'success';
 
   const fieldOpsDownloads = download === 'field-ops' ? [
@@ -29,12 +30,13 @@ export default async function ThankYouPage({ searchParams }: Props) {
       ? 'Scope received.'
       : paymentSucceeded
         ? 'Payment received.'
-        : 'Submission received.';
+        : reviewOnly ? 'Request received for service review.' : 'Submission received.';
 
   const body = fieldOpsDownloads
     ? 'Open each ready-to-use form, replace the company logo, details and theme, enter your record, and save an editable copy or print a PDF. Raw import files are still available. Your Stripe receipt, not this download link, confirms any purchase.'
     : paymentSucceeded && !offer
       ? 'Thank you. Your payment went through, and Stripe will email your receipt. Already Here LLC will follow up to confirm scheduling and next steps.'
+      : reviewOnly ? 'Your request was saved for a team member to confirm the correct service. No technician has been dispatched. Keep any original attachments until the reviewer requests them.'
       : 'The dispatch request has been submitted. If the coverage fit and schedule alignment are workable, the next step is dispatch confirmation.';
 
   const eyebrow = fieldOpsDownloads ? 'Template library' : paymentSucceeded && !offer ? 'Payment confirmed' : 'Submission received';

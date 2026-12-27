@@ -132,6 +132,8 @@ class CanonicalGraphStore:
                 (table, id),
             ).fetchone()
             existing: Dict[str, Any] = json.loads(row[0]) if row else {}
+            if row and isinstance(record.get("promotion_fingerprint"), str) and existing.get("promotion_fingerprint") != record["promotion_fingerprint"]:
+                return "in_progress"
             if existing.get("status") == "done":
                 return "done"
             if existing.get("status") == "processing":
