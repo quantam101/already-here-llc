@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { EnterpriseApprovalControls } from '@/components/EnterpriseApprovalControls';
 import { getEnterpriseStore } from '@/lib/enterprise-store';
 import { listServiceReviewPage, REVIEW_PAGE_SIZE } from '@/lib/intake-review-queue';
 
@@ -20,15 +21,15 @@ export default async function Page({searchParams}:{searchParams:Promise<{reviewO
   ]);
 
   return (
-    <main className="shell">
+    <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 [overflow-wrap:anywhere]">
       <Link className="badge" href="/command-center">Command Center</Link>
-      <h1>Approvals</h1>
-      <p className="muted">Enterprise approval records and service intake awaiting review. Suggestions never authorize dispatch, paid SMS or external actions.</p>
-      <section className="grid gap-4 md:grid-cols-4">
-        <article className="card p-4"><p className="text-sm text-slate-500">Queue</p><p className="text-2xl font-semibold">{enterprise?.stats.queueCount ?? 'Unavailable'}</p></article>
-        <article className="card p-4"><p className="text-sm text-slate-500">P0</p><p className="text-2xl font-semibold">{enterprise?.stats.p0 ?? 'Unavailable'}</p></article>
-        <article className="card p-4"><p className="text-sm text-slate-500">P1</p><p className="text-2xl font-semibold">{enterprise?.stats.p1 ?? 'Unavailable'}</p></article>
-        <article className="card p-4"><p className="text-sm text-slate-500">P2</p><p className="text-2xl font-semibold">{enterprise?.stats.p2 ?? 'Unavailable'}</p></article>
+      <h1 className="mb-2 mt-3 text-3xl font-semibold">Approvals</h1>
+      <p className="muted mb-5">Enterprise approval records and service intake awaiting review. Suggestions never authorize dispatch, paid SMS or external actions.</p>
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <article className="card p-4"><p className="text-sm text-slate-500">All records</p><p className="text-2xl font-semibold">{enterprise?.stats.queueCount ?? 'Unavailable'}</p></article>
+        <article className="card p-4"><p className="text-sm text-slate-500">All P0</p><p className="text-2xl font-semibold">{enterprise?.stats.p0 ?? 'Unavailable'}</p></article>
+        <article className="card p-4"><p className="text-sm text-slate-500">All P1</p><p className="text-2xl font-semibold">{enterprise?.stats.p1 ?? 'Unavailable'}</p></article>
+        <article className="card p-4"><p className="text-sm text-slate-500">All P2</p><p className="text-2xl font-semibold">{enterprise?.stats.p2 ?? 'Unavailable'}</p></article>
       </section>
       <section className="mt-6 card p-5">
         <h2 className="text-lg font-semibold">Highest-priority items</h2>
@@ -43,6 +44,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{reviewO
                 <div className="flex flex-wrap gap-2 font-semibold text-navy"><span>{item.priority}</span><span>{item.title}</span><span className="text-slate-500">{item.status}</span></div>
                 <p className="mt-1 text-slate-600">{item.body}</p>
                 <p className="mt-1 text-xs text-slate-500">{item.process} · {item.lane} · estimated value ${item.estimatedValue}</p>
+                <EnterpriseApprovalControls itemId={item.itemId} />
               </li>
             ))}
           </ul>

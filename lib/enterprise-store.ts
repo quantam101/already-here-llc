@@ -17,10 +17,10 @@ function nextStatus(patch: Partial<EnterpriseItem>) {
   }
   return patch.status;
 }
-function decisionEvent(item: EnterpriseItem): EnterpriseEvent {
-  return { eventId: `decision:${item.itemId}:${item.status}`, agentId:'owner_approval_gate',
+function decisionEvent(item: EnterpriseItem, actor: string): EnterpriseEvent {
+  return { eventId: `decision:${item.itemId}:${item.status}`, agentId:actor,
     operation:'approval_decision', summary:`Item ${item.itemId} marked ${item.status}`,
-    payload:{itemId:item.itemId,status:item.status},timestamp:new Date().toISOString() };
+    payload:{itemId:item.itemId,status:item.status,actor},timestamp:new Date().toISOString() };
 }
 import type { EnterpriseAgent, EnterpriseItem, EnterpriseOperation } from './global-enterprise-orchestrator';
 
@@ -39,7 +39,7 @@ export interface EnterpriseStore {
   saveQueueItem(item: EnterpriseItem): Result<void>;
   getQueue(): Result<EnterpriseItem[]>;
   getQueueByPriority(): Result<EnterpriseItem[]>;
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): Result<EnterpriseItem | undefined>;
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor?: string): Result<EnterpriseItem | undefined>;
   appendEvent(event: EnterpriseEvent): Result<void>;
   getRecentEvents(limit?: number): Result<EnterpriseEvent[]>;
   getStats(): Result<{ queueCount: number; p0: number; p1: number; p2: number; eventCount: number }>;
@@ -82,7 +82,7 @@ class MemoryEnterpriseStore implements EnterpriseStore {
     });
   }
 
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): EnterpriseItem | undefined {
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor='enterprise_store_internal'): EnterpriseItem | undefined {
     const index = this.queue.findIndex((entry) => entry.itemId === itemId);
     if (index === -1) return undefined;
     const prior = this.queue[index];
@@ -91,7 +91,7 @@ class MemoryEnterpriseStore implements EnterpriseStore {
     if (prior.status === 'approved' || prior.status === 'blocked') throw new Error('Approval already decided');
     const updated = {...prior, status};
     this.queue[index] = updated;
-    this.appendEvent(decisionEvent(updated));
+    this.appendEvent(decisionEvent(updated,actor));
     return {...updated};
   }
 
@@ -217,7 +217,7 @@ class SqliteEnterpriseStore implements EnterpriseStore {
     return rows.map(this.rowToItem);
   }
 
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): EnterpriseItem | undefined {
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor='enterprise_store_internal'): EnterpriseItem | undefined {
     const status = nextStatus(patch);
     return this.db.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM enterprise_queue WHERE itemId=?').get(itemId) as SqliteRow | undefined;
@@ -229,7 +229,7 @@ class SqliteEnterpriseStore implements EnterpriseStore {
         .run(status,new Date().toISOString(),itemId,prior.status);
       if (result.changes !== 1) throw new Error('Approval changed concurrently');
       const updated = {...prior, status};
-      this.appendEvent(decisionEvent(updated));
+      this.appendEvent(decisionEvent(updated,actor));
       return updated;
     }).immediate();
   }

@@ -74,12 +74,12 @@ export class DurableEnterpriseStore implements EnterpriseStore {
     return (await this.getQueue()).sort((a,b) => rank[a.priority] - rank[b.priority] || b.estimatedValue-a.estimatedValue);
   }
 
-  async updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>) {
+  async updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor='enterprise_store_internal') {
     const status = patch.status;
     if (!status || !['approved','blocked','ranked'].includes(status) || Object.keys(patch).length!==1) throw new Error('Invalid approval transition');
     const timestamp = new Date().toISOString();
     const eventId = `decision:${itemId}:${status}`;
-    const event = {eventId, agentId:'owner_approval_gate', operation:'approval_decision', summary:`Item ${itemId} marked ${status}`, payload:{itemId,status}, timestamp};
+    const event = {eventId, agentId:actor, operation:'approval_decision', summary:`Item ${itemId} marked ${status}`, payload:{itemId,status,actor}, timestamp};
     const result = await this.redis.eval(DECIDE, [this.records], [`item:${itemId}`,status,`event:${eventId}`,JSON.stringify(event)]);
     if (result === null || result === false) return undefined;
     if (result === 'conflict') throw new Error('Approval already decided');

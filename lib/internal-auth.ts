@@ -75,3 +75,28 @@ export function isOperatorAuthorized(request: Request): boolean {
   if (!isOpsPortalAuthorized(request)) return false;
   return !isUnsafeBrowserBasicWrite(request);
 }
+
+/** Require the browser's actual origin (Next can normalize the request URL
+ * hostname to localhost). The browser cannot set Host or Origin arbitrarily.
+ * Never trust forwarded-host provided by a client.
+ */
+export function approvalSameOriginJson(request: Request): boolean {
+  if (request.method.toUpperCase() !== 'POST' || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return false;
+  const origin=request.headers.get('origin');
+  const contentType=request.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase();
+  if(!origin || contentType !== 'application/json') return false;
+  try {
+    const url=new URL(request.url);
+    const host=request.headers.get('host');
+    if(host && !/^[a-z0-9.:[\]-]+$/i.test(host)) return false;
+    const expected=host ? new URL(url.protocol+'//'+host).origin : url.origin;
+    return origin===expected;
+  } catch { return false; }
+}
+
+/** Portal credential is a capability, not proof of personal identity. */
+export function approvalOperatorActor(request: Request): string | null {
+  if (!isOpsPortalAuthorized(request) || !approvalSameOriginJson(request)) return null;
+  const user=process.env.OPS_PORTAL_USER?.trim() || 'ops';
+  return `ops_portal_operator:${user}`;
+}
