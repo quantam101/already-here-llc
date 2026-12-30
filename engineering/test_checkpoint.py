@@ -72,6 +72,22 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(c.verify(self.root,SHA)["gates"]["baseline"],"missing")
         lock.unlink()
         self.evidence("baseline")
+    def test_previous_pass_with_active_or_stale_writer_holds(self):
+        self.complete()
+        (self.root/".checkpoint.lock").write_text("simulated interrupted writer")
+        result=c.verify(self.root,SHA)
+        self.assertEqual(result["decision"],"HOLD")
+        self.assertTrue(result["issues"])
+    def test_verify_symlinked_root_holds(self):
+        self.complete()
+        with tempfile.TemporaryDirectory() as parent:
+            alias=Path(parent)/"alias"
+            alias.symlink_to(self.root,target_is_directory=True)
+            self.assertEqual(c.verify(alias,SHA)["decision"],"HOLD")
+    def test_verify_missing_directory_does_not_create_it(self):
+        missing=self.root/"not-created"
+        self.assertEqual(c.verify(missing,SHA)["decision"],"HOLD")
+        self.assertFalse(missing.exists())
     def test_parent_symlink_rejected(self):
         target=self.root/"sub"; target.mkdir()
         (target/"log.txt").write_text("evidence")
