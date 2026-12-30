@@ -29,9 +29,10 @@ def load(root):
     if set(d["records"])-set(GATES): raise ValueError("unexpected gate")
     return d
 @contextmanager
-def locked(root):
-    root.mkdir(parents=True,exist_ok=True)
+def locked(root,create_dir=True):
     if root.is_symlink(): raise ValueError("checkpoint directory symlink rejected")
+    if create_dir: root.mkdir(parents=True,exist_ok=True)
+    if not root.is_dir() or root.is_symlink(): raise ValueError("checkpoint directory missing or symlinked")
     p=root/".checkpoint.lock"
     fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     try:
@@ -98,21 +99,22 @@ def verify(root,head):
     root=Path(root); result={"decision":"HOLD","gates":{g:"missing" for g in GATES},"issues":[]}
     try:
         valid_head(head)
-        d=load(root)
-        if d["head"]!=head: raise ValueError("checkpoint belongs to another commit")
-        for gate in GATES:
-            if gate not in d["records"]: continue
-            r=d["records"][gate]
-            try:
-                if r["head"]!=head or r["outcome"] not in STATES or type(r["exit_code"]) is not int:
-                    raise ValueError("invalid or stale record")
-                if r["outcome"]=="pass" and r["exit_code"]!=0: raise ValueError("inconsistent exit code")
-                if evidence_hash(root,r["evidence"])!=r["sha256"]: raise ValueError("evidence digest mismatch")
-                result["gates"][gate]=r["outcome"]
-            except (OSError,ValueError,KeyError,TypeError) as e:
-                result["gates"][gate]="invalid"; result["issues"].append(f"{gate}: {e}")
-        if all(v=="pass" for v in result["gates"].values()):
-            result["decision"]="REVIEWABLE"
+        with locked(root,create_dir=False):
+            d=load(root)
+            if d["head"]!=head: raise ValueError("checkpoint belongs to another commit")
+            for gate in GATES:
+                if gate not in d["records"]: continue
+                r=d["records"][gate]
+                try:
+                    if r["head"]!=head or r["outcome"] not in STATES or type(r["exit_code"]) is not int:
+                        raise ValueError("invalid or stale record")
+                    if r["outcome"]=="pass" and r["exit_code"]!=0: raise ValueError("inconsistent exit code")
+                    if evidence_hash(root,r["evidence"])!=r["sha256"]: raise ValueError("evidence digest mismatch")
+                    result["gates"][gate]=r["outcome"]
+                except (OSError,ValueError,KeyError,TypeError) as e:
+                    result["gates"][gate]="invalid"; result["issues"].append(f"{gate}: {e}")
+            if all(v=="pass" for v in result["gates"].values()):
+                result["decision"]="REVIEWABLE"
     except (OSError,ValueError,KeyError,TypeError) as e: result["issues"].append(str(e))
     return result
 def main():
