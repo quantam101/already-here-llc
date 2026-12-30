@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { DispatchForm } from '@/components/DispatchForm';
+import { sameDayDispatchHref } from '@/lib/dispatch-campaign-attribution';
 import { pricingTiers, siteConfig } from '@/lib/site';
 
 export const metadata: Metadata = {
@@ -29,8 +30,10 @@ const servicePaths = [
   }
 ] as const;
 
-export default async function DispatchPage({ searchParams }: { searchParams: Promise<{ intent?: string | string[] }> }) {
-  const urgent = (await searchParams).intent === "same-day";
+export default async function DispatchPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const urgent = params.intent === "same-day";
+  const sameDayHref = sameDayDispatchHref(params);
   return (
     <div className="container-shell py-10 lg:py-14">
       <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
@@ -82,7 +85,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
               For urgent or same-day onsite requirements, use the rapid-dispatch path or call directly so timing and coverage can be assessed immediately.
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <Link href="/dispatch?intent=same-day#request-form" className="link-ring inline-flex items-center justify-center rounded-full bg-action px-5 py-3 text-sm font-semibold text-white">Same-Day Onsite Support</Link>
+              <Link href={sameDayHref} className="link-ring inline-flex items-center justify-center rounded-full bg-action px-5 py-3 text-sm font-semibold text-white">Same-Day Onsite Support</Link>
               <a href={siteConfig.phoneHref} className="link-ring inline-flex items-center justify-center rounded-full border border-borderBrand bg-white px-5 py-3 text-sm font-semibold text-navy">{siteConfig.phoneDisplay}</a>
             </div>
           </section>
@@ -107,7 +110,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
 
         <div className="min-w-0">
           <p className="mb-3 rounded-2xl border border-action/30 bg-white px-5 py-4 text-sm font-semibold leading-6 text-navy">
-            Our reply target is one business hour, 7am–6pm Arizona time, Monday–Friday. Need someone onsite today? Use <Link href="/dispatch?intent=same-day#request-form" className="text-action underline">Same-Day Onsite Support</Link> or call {siteConfig.phoneDisplay}.
+            Our reply target is one business hour, 7am–6pm Arizona time, Monday–Friday. Need someone onsite today? Use <Link href={sameDayHref} className="text-action underline">Same-Day Onsite Support</Link> or call {siteConfig.phoneDisplay}.
           </p>
           <p className="mb-6 rounded-2xl border border-borderBrand bg-soft px-5 py-4 text-sm leading-6 text-slate-600">
             Start with the required contact and request details. Add scheduling, access or files if they are available.

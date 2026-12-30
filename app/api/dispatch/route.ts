@@ -6,6 +6,7 @@ import { triageDispatchRequest } from '@/lib/dispatch-triage';
 import { getRedis } from '@/lib/redis';
 import { isCanonicalStoreDurable } from '@/lib/canonical-store';
 import { buildPhoenixRfqConversionEvent } from '@/lib/phoenix-rfq-conversion';
+import { readDispatchCampaign, writeDispatchCampaign } from '@/lib/dispatch-campaign-attribution';
 
 export const runtime = 'nodejs';
 
@@ -153,6 +154,7 @@ function buildDispatchRecord(dispatchId: string, formData: FormData) {
     status: 'received',
     triage: buildDispatchTriage(formData),
     source: 'website_dispatch_form',
+    campaignAttribution: readDispatchCampaign(formData),
     submittedAt: new Date().toISOString(),
     fullName: asCleanString(formData, 'fullName'),
     company: asCleanString(formData, 'company'),
@@ -186,6 +188,7 @@ function buildRevenueSpineProof(dispatchId: string, formData: FormData, dedupeKe
   const siteCity = asCleanString(formData, 'siteCity');
   return buildRevenueIntakeProof({
     source: 'website_dispatch_form',
+    campaignAttribution: readDispatchCampaign(formData),
     fullName: asCleanString(formData, 'fullName'),
     company: asCleanString(formData, 'company'),
     email: asCleanString(formData, 'email'),
@@ -230,6 +233,7 @@ function getDispatchRows(formData: FormData, dispatchId: string): Array<[string,
   const attachment = getAttachmentFile(formData);
   return [
     ['Dispatch ID', dispatchId],
+    ['Campaign hint (unverified)', readDispatchCampaign(formData)?.utm_content ?? ''],
     ['Record location', 'Dispatch mailbox email + attached JSON dispatch record'],
     ['Full name', asCleanString(formData, 'fullName')],
     ['Company', asCleanString(formData, 'company')],
@@ -418,6 +422,9 @@ export async function POST(request: Request) {
   }
 
   const formData = await request.formData();
+  // Revalidate untrusted browser fields and strip unknown/duplicate values before any provider or persistence.
+  const campaignAttribution = readDispatchCampaign(formData);
+  writeDispatchCampaign(formData, campaignAttribution);
   const validationError = validateFormData(formData);
   if (validationError) return NextResponse.json({ message: validationError }, { status: 400 });
 
@@ -471,7 +478,7 @@ export async function POST(request: Request) {
     const leadId = revenueSpine.databaseReadyWrites.find(write => write.table === 'leads')?.id;
     const opportunityId = revenueSpine.databaseReadyWrites.find(write => write.table === 'opportunities')?.id;
     const canonicalDispatchId = revenueSpine.databaseReadyWrites.find(write => write.table === 'dispatches')?.id;
-    const boundRecord = { ...record, source: 'dispatch', lead_id: leadId ?? null, opportunity_id: opportunityId ?? null, canonical_dispatch_id: canonicalDispatchId ?? null };
+    const boundRecord = { ...record, source: 'dispatch', campaign_attribution: campaignAttribution ?? null, lead_id: leadId ?? null, opportunity_id: opportunityId ?? null, canonical_dispatch_id: canonicalDispatchId ?? null };
 
     // A terminal write that fails leaves the key in 'processing', so a replay
     // would reclaim it after the lease and deliver again — retry before giving up.

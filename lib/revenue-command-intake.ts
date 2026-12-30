@@ -1,6 +1,7 @@
 import { getRevenueCommandAgents } from './revenue-command-agents';
 import { canonicalId, canonicalSlug, normalizeDomain, normalizeEmail, normalizePhone } from './canonical-ids';
 import type { DatabaseReadyWrite } from './canonical-store';
+import type { DispatchCampaignAttribution } from './dispatch-campaign-attribution';
 
 export type IntakeLane = 'Dispatch' | 'AutoWorks' | 'Hauling' | 'Procurement' | 'Product / Affiliate' | 'AI lead capture';
 export type IntakePriority = 'P0' | 'P1' | 'P2';
@@ -8,6 +9,7 @@ export type IntakePriority = 'P0' | 'P1' | 'P2';
 export interface RevenueIntakeInput {
   source: string;
   sourceId?: string;
+  campaignAttribution?: DispatchCampaignAttribution;
   channel?: 'web' | 'email' | 'sms' | 'voice' | 'photo' | 'unknown';
   fullName: string;
   company: string;
@@ -48,7 +50,13 @@ export interface RevenueIntakeProof {
 const BLOCKED_EXTERNAL_ACTIONS = ['restricted_outbound_action', 'restricted_infrastructure_action', 'restricted_financial_action', 'restricted_credential_action'];
 
 function text(input: RevenueIntakeInput): string {
-  return `${input.title} ${input.body} ${input.serviceType || ''}`.toLowerCase();
+  // Website dispatch titles prepend a generated receipt key, not user intent.
+  // Random key substrings such as BID must not route an IT request to procurement.
+  // Keep the actual title and IDs intact in all durable records.
+  const title = input.source === 'website_dispatch_form'
+    ? input.title.replace(/^\[AH-[A-Za-z0-9-]+\]\s*/, '')
+    : input.title;
+  return `${title} ${input.body} ${input.serviceType || ''}`.toLowerCase();
 }
 
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
