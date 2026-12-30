@@ -11,6 +11,8 @@
  * API routes (/api/*) are not covered here; they keep their own secrets.
  */
 
+export const OPS_PORTAL_AUTH_REALM = 'Already Here Operations';
+
 export const PROTECTED_PREFIXES = [
   '/command-center',
   '/admin',

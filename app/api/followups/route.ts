@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCanonicalStore } from '@/lib/canonical-store';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const runtime = 'nodejs';
 
@@ -30,6 +31,9 @@ export async function GET(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
   }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
+  }
 
   const url = new URL(request.url);
   const followUpId = url.searchParams.get('id');
@@ -50,6 +54,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
+  }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;

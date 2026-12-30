@@ -1,0 +1,44 @@
+// Server-owned deployment metadata, never a request header or query parameter.
+// Vercel previews must never inherit production outbound capabilities.
+type Env = Record<string, string | undefined>;
+
+export function isPreviewIsolation(env: Env = process.env): boolean {
+  return env.AH_PREVIEW_ISOLATION === '1' || env.VERCEL_ENV === 'preview' ||
+    (env.VERCEL === '1' && env.VERCEL_ENV !== 'production');
+}
+
+export function hasIsolatedPreviewStore(env: Env = process.env): boolean {
+  return env.CANONICAL_STORE_TYPE === 'upstash' &&
+    env.ENTERPRISE_STORE_TYPE === 'upstash' &&
+    /^ah-preview-[a-z0-9_-]{8,96}$/i.test(env.CANONICAL_REDIS_PREFIX ?? '') &&
+    Boolean(env.UPSTASH_REDIS_REST_URL?.trim() && env.UPSTASH_REDIS_REST_TOKEN?.trim());
+}
+
+export function isPreviewFixtureEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.invalid$/i.test(email);
+}
+
+const previewDataRoutes = new Set([
+  '/api/dispatch',
+  '/api/revenue-command-spine/intake',
+  '/api/enterprise/orchestrator',
+  '/api/enterprise/approvals'
+]);
+const previewProbeRoutes = new Set(['/api/dispatch','/api/phoenix-cabling-lead','/api/phoenix-cabling-guide']);
+
+export function previewAccess(path: string, method: string, query: URLSearchParams, env: Env = process.env): 'allow'|'blocked'|'store_unavailable' {
+  if (!isPreviewIsolation(env)) return 'allow';
+  const normalized=path.toLowerCase().replace(/\/+$/, '') || '/';
+  const read = method === 'GET' || method === 'HEAD';
+  if (normalized === '/api' || normalized.startsWith('/api/')) {
+    // A small reviewed allowlist; all other API routes (even GETs) may perform
+    // provider calls or mutations. No preview payments, SMS, email or AI calls.
+    if (read && (previewProbeRoutes.has(normalized) ||
+        (normalized === '/api/enterprise/orchestrator' && query.get('operation') === 'healthcheck_backend' && query.get('readiness') !== '1'))) return 'allow';
+    if (!previewDataRoutes.has(normalized) || (!read && method !== 'POST')) return 'blocked';
+    return hasIsolatedPreviewStore(env) ? 'allow' : 'store_unavailable';
+  }
+  // Never permit unreviewed server actions in this preview.
+  if (!read) return 'blocked';
+  return normalized === '/command-center/approvals' && !hasIsolatedPreviewStore(env) ? 'store_unavailable' : 'allow';
+}

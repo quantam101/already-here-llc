@@ -192,6 +192,19 @@ async def query_table(
     return state.store.query(table, limit)
 
 
+@app.get("/query-page/{table}")
+async def query_page(
+    table: str,
+    offset: int = 0,
+    limit: int = 21,
+    auth: str = Depends(_require_api_key),
+) -> Dict[str, Any]:
+    if offset < 0 or offset > 9007199254740991 or not 1 <= limit <= 100:
+        raise HTTPException(status_code=400, detail="Invalid pagination bounds")
+    return {"schema": 1, "offset": offset, "limit": limit,
+            "records": state.store.query_page(table, offset, limit)}
+
+
 @app.get("/query")
 async def query_all(
     limit: int = 1000,

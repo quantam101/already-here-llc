@@ -27,7 +27,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [queueStats, setQueueStats] = useState<ReturnType<typeof getDispatchQueueStats>>({
-    queued: 0, dead: 0, blockedAttachments: [], nextRetryAt: null, unavailable: false
+    queued: 0, dead: 0, blockedAttachments: [], blockedConflicts: [], nextRetryAt: null, unavailable: false
   });
   const [state, setState] = useState<SubmitState>({ error: null, success: false, queued: false, queueDepth: 0 });
   const acceptedList = useMemo(() => '.pdf,.jpg,.jpeg,.png', []);
@@ -137,8 +137,17 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       return;
     }
 
+    const selection = String(formData.get('serviceType') ?? '');
+    if (!dispatchTypes.some(type => type === selection)) {
+      setState({ error: 'Choose a listed service type or Not sure.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+      return;
+    }
     const attachment = formData.get('attachment');
     if (attachment instanceof File && attachment.size > 0) {
+      if (selection === 'Not sure — route for me' || selection === 'Procurement / government contracting support') {
+        setState({ error: 'Submit text for review without the attachment. Keep your original file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        return;
+      }
       if (!acceptedFileTypes.includes(attachment.type)) {
         setState({ error: 'Attachment must be a PDF, JPG, or PNG file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
@@ -155,15 +164,21 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
 
+    let serverMessage: string | null = null;
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
-      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!confirmsDispatchReceipt(response, payload, key)) {
-        throw new Error(payload?.message || 'The server did not confirm this dispatch.');
+      const payload = (await response.json().catch(() => null)) as { message?: string; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
+      if (response.status === 400 || payload?.code === 'submission_key_conflict') {
+        setState({ error: payload?.message || 'Please check your service request.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        return;
       }
-      trackAnalyticsEvent('generate_lead', {
+      if (!confirmsDispatchReceipt(response, payload, key)) {
+        serverMessage = payload?.message || 'The server did not confirm this dispatch.';
+        throw new Error(serverMessage);
+      }
+      if (!payload?.previewOnly) trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
         service_type: String(formData.get('serviceType') ?? 'unspecified')
@@ -171,15 +186,18 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       form.reset();
       intentKey.current = null;
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
-      router.push('/thank-you');
+      router.push(payload?.previewOnly ? '/thank-you?intake=preview' : payload?.reviewRequired ? '/thank-you?intake=review' : '/thank-you');
     } catch (error) {
       const result = await queueDispatchSubmission(formData);
       const queued = result.status === 'saved' ? result.record : null;
       const queueDepth = getDispatchQueueDepth();
       setQueueStats(getDispatchQueueStats());
+      const failureReason = serverMessage
+        ? `The server responded but did not confirm delivery: ${serverMessage.replace(/[.!\s]+$/, '')}.`
+        : 'Dispatch could not reach the server.';
       setState({
         error: queued
-          ? `Dispatch could not reach the server, so it was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
+          ? `${failureReason} It was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
           : result.status === 'full'
             ? 'The offline queue is full. This request was not saved. Existing requests were kept. Keep this form open and try again after reconnecting.'
             : result.status === 'attachment-required'
@@ -242,6 +260,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
             <option value="" disabled>Select a service type</option>
             {dispatchTypes.map((type) => <option key={type} value={type}>{type}</option>)}
           </select>
+          <span className="text-xs text-slate-600">Not sure? A human will confirm the service before dispatch.</span>
         </label>
       </div>
       <label className="mt-6 grid gap-2 text-sm font-medium text-navy">
@@ -294,6 +313,12 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       ) : null}
       {retryError ? <p className="mt-3 text-sm text-red-700" role="alert">{retryError}</p> : null}
       {queueStats.unavailable ? <p className="mt-3 text-sm text-red-700" role="alert">Stored dispatch queue cannot be read safely. Do not clear browser storage; contact dispatch for recovery.</p> : null}
+      {queueStats.blockedConflicts.length > 0 ? (
+        <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          <p>These saved requests conflict with earlier or unverifiable receipts. They will not retry automatically. Keep them and contact <a href="mailto:dispatch@alreadyherellc.com" className="underline">dispatch@alreadyherellc.com</a> to reconcile before sending again.</p>
+          <ul className="mt-2 list-disc pl-5">{queueStats.blockedConflicts.map(row=><li key={row.dispatchId}>{row.dispatchId}</li>)}</ul>
+        </div>
+      ) : null}
       {queueStats.blockedAttachments.length > 0 ? (
         <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
           <p>Earlier browser versions saved these requests without their attachment files. They will NOT replay automatically, and are not confirmed. Keep the saved records and contact <a href="mailto:dispatch@alreadyherellc.com" className="underline">dispatch@alreadyherellc.com</a> with the reference and original file to reconcile any previous submission before sending again.</p>

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
+import { checkEnterpriseStoreReadiness } from '@/lib/enterprise-store';
 import {
   runEnterpriseOperation,
   ENTERPRISE_OPERATIONS,
@@ -84,16 +85,28 @@ function invalidInput(error: z.ZodError): NextResponse {
 }
 
 export async function GET(request: Request) {
-  if (isRateLimited(getClientId(request))) {
-    return tooManyRequests();
-  }
-
   const url = new URL(request.url);
   const operation = toOperation(url.searchParams.get('operation'));
-
-  if (operation !== 'healthcheck_backend' && !isValidKey(request.headers.get('x-internal-api-key'))) {
-    return unauthorized();
+  const headers = { 'Cache-Control': 'no-store' };
+  if (operation === 'healthcheck_backend') {
+    // Maintain the public health contract; this is liveness, not DB readiness.
+    // No rate-map mutation, durable store initialization, or provider IO.
+    if (url.searchParams.get('readiness') !== '1') {
+      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready',scope:'liveness'}, {headers});
+    }
+    if (!isValidKey(request.headers.get('x-internal-api-key'))) {
+      return NextResponse.json({error:'Unauthorized'}, {status:401,headers});
+    }
+    if (isRateLimited(getClientId(request))) return tooManyRequests();
+    try {
+      await checkEnterpriseStoreReadiness();
+      return NextResponse.json({ok:true,service:'already-here-enterprise-orchestrator',status:'ready',scope:'durable_readiness'}, {headers});
+    } catch {
+      return NextResponse.json({ok:false,service:'already-here-enterprise-orchestrator',status:'unavailable',scope:'durable_readiness'}, {status:503,headers});
+    }
   }
+  if (!isValidKey(request.headers.get('x-internal-api-key'))) return unauthorized();
+  if (isRateLimited(getClientId(request))) return tooManyRequests();
 
   const parseResult = requestSchema.safeParse({
     operation: url.searchParams.get('operation') || undefined,
@@ -109,18 +122,15 @@ export async function GET(request: Request) {
     return invalidInput(parseResult.error);
   }
 
-  const response = runEnterpriseOperation(parseResult.data);
-  return NextResponse.json(response);
+  try {
+    const response = await runEnterpriseOperation(parseResult.data);
+    return NextResponse.json(response, {headers:{'Cache-Control':'private, no-store'}});
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }
 
 export async function POST(request: Request) {
-  if (isRateLimited(getClientId(request))) {
-    return tooManyRequests();
-  }
-
-  if (!isValidKey(request.headers.get('x-internal-api-key'))) {
-    return unauthorized();
-  }
+  if (!isValidKey(request.headers.get('x-internal-api-key'))) return unauthorized();
+  if (isRateLimited(getClientId(request))) return tooManyRequests();
 
   const rawBody = await request.json().catch(() => ({}));
   const parseResult = requestSchema.safeParse(rawBody);
@@ -129,6 +139,8 @@ export async function POST(request: Request) {
     return invalidInput(parseResult.error);
   }
 
-  const response = runEnterpriseOperation(parseResult.data);
-  return NextResponse.json(response);
+  try {
+    const response = await runEnterpriseOperation(parseResult.data);
+    return NextResponse.json(response, {headers:{'Cache-Control':'private, no-store'}});
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }

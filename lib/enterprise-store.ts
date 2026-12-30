@@ -1,4 +1,27 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore } from './preview-isolation';
 import type { Database } from 'better-sqlite3';
+import { createRequire } from 'node:module';
+import { getRedis } from './redis';
+import { DurableEnterpriseStore } from './durable-enterprise-store';
+
+const localRequire = createRequire(process.cwd() + '/lib/enterprise-store.js');
+type Result<T> = T | Promise<T>;
+
+function assertSame(a: EnterpriseItem, b: EnterpriseItem) {
+  const fields = ['itemId','process','source','title','body','lane','priority','estimatedValue'] as const;
+  if (fields.some(key => a[key] !== b[key])) throw new Error('Enterprise item ID conflict');
+}
+function nextStatus(patch: Partial<EnterpriseItem>) {
+  if (Object.keys(patch).length !== 1 || !patch.status || !['approved','blocked','ranked'].includes(patch.status)) {
+    throw new Error('Invalid approval transition');
+  }
+  return patch.status;
+}
+function decisionEvent(item: EnterpriseItem, actor: string): EnterpriseEvent {
+  return { eventId: `decision:${item.itemId}:${item.status}`, agentId:actor,
+    operation:'approval_decision', summary:`Item ${item.itemId} marked ${item.status}`,
+    payload:{itemId:item.itemId,status:item.status,actor},timestamp:new Date().toISOString() };
+}
 import type { EnterpriseAgent, EnterpriseItem, EnterpriseOperation } from './global-enterprise-orchestrator';
 
 type SqliteRow = Record<string, unknown>;
@@ -13,13 +36,13 @@ export interface EnterpriseEvent {
 }
 
 export interface EnterpriseStore {
-  saveQueueItem(item: EnterpriseItem): void;
-  getQueue(): EnterpriseItem[];
-  getQueueByPriority(): EnterpriseItem[];
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): EnterpriseItem | undefined;
-  appendEvent(event: EnterpriseEvent): void;
-  getRecentEvents(limit?: number): EnterpriseEvent[];
-  getStats(): { queueCount: number; p0: number; p1: number; p2: number; eventCount: number };
+  saveQueueItem(item: EnterpriseItem): Result<void>;
+  getQueue(): Result<EnterpriseItem[]>;
+  getQueueByPriority(): Result<EnterpriseItem[]>;
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor?: string): Result<EnterpriseItem | undefined>;
+  appendEvent(event: EnterpriseEvent): Result<void>;
+  getRecentEvents(limit?: number): Result<EnterpriseEvent[]>;
+  getStats(): Result<{ queueCount: number; p0: number; p1: number; p2: number; eventCount: number }>;
   close(): void;
 }
 
@@ -42,14 +65,14 @@ class MemoryEnterpriseStore implements EnterpriseStore {
   saveQueueItem(item: EnterpriseItem): void {
     const existing = this.queue.find((entry) => entry.itemId === item.itemId);
     if (existing) {
-      Object.assign(existing, item);
+      assertSame(existing,item);
     } else {
-      this.queue.push(item);
+      this.queue.push({...item,status:'new'});
     }
   }
 
   getQueue(): EnterpriseItem[] {
-    return [...this.queue];
+    return this.queue.map(item => ({...item}));
   }
 
   getQueueByPriority(): EnterpriseItem[] {
@@ -59,12 +82,17 @@ class MemoryEnterpriseStore implements EnterpriseStore {
     });
   }
 
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): EnterpriseItem | undefined {
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor='enterprise_store_internal'): EnterpriseItem | undefined {
     const index = this.queue.findIndex((entry) => entry.itemId === itemId);
     if (index === -1) return undefined;
-    const updated = { ...this.queue[index], ...patch } as EnterpriseItem;
+    const prior = this.queue[index];
+    const status = nextStatus(patch);
+    if (prior.status === status) return {...prior};
+    if (prior.status === 'approved' || prior.status === 'blocked') throw new Error('Approval already decided');
+    const updated = {...prior, status};
     this.queue[index] = updated;
-    return updated;
+    this.appendEvent(decisionEvent(updated,actor));
+    return {...updated};
   }
 
   appendEvent(event: EnterpriseEvent): void {
@@ -97,11 +125,17 @@ class SqliteEnterpriseStore implements EnterpriseStore {
   private db: Database;
 
   constructor(path: string) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const BetterSqlite3 = require('better-sqlite3') as new (path: string) => Database;
+    const BetterSqlite3 = localRequire('better-sqlite3') as new (path: string) => Database;
     this.db = new BetterSqlite3(path);
     this.db.pragma('journal_mode = WAL');
+    this.db.pragma('busy_timeout = 5000');
+    this.db.pragma('synchronous = FULL');
     this.migrate();
+  }
+
+  checkReadiness(): void {
+    // Verify the expected durable table with a bounded, indexed probe.
+    this.db.prepare('SELECT itemId FROM enterprise_queue LIMIT 1').get();
   }
 
   private migrate(): void {
@@ -141,16 +175,7 @@ class SqliteEnterpriseStore implements EnterpriseStore {
         `
       INSERT INTO enterprise_queue (itemId, process, source, title, body, lane, priority, estimatedValue, status, createdAt, updatedAt)
       VALUES (@itemId, @process, @source, @title, @body, @lane, @priority, @estimatedValue, @status, @createdAt, @updatedAt)
-      ON CONFLICT(itemId) DO UPDATE SET
-        process = excluded.process,
-        source = excluded.source,
-        title = excluded.title,
-        body = excluded.body,
-        lane = excluded.lane,
-        priority = excluded.priority,
-        estimatedValue = excluded.estimatedValue,
-        status = excluded.status,
-        updatedAt = excluded.updatedAt
+      ON CONFLICT(itemId) DO NOTHING
     `
       )
       .run({
@@ -162,10 +187,12 @@ class SqliteEnterpriseStore implements EnterpriseStore {
         lane: item.lane,
         priority: item.priority,
         estimatedValue: item.estimatedValue,
-        status: item.status,
+        status: "new",
         createdAt: item.itemId.split('-').pop() || now,
         updatedAt: now,
       });
+    const saved = this.db.prepare('SELECT * FROM enterprise_queue WHERE itemId=?').get(item.itemId) as SqliteRow;
+    assertSame(this.rowToItem(saved), item);
   }
 
   getQueue(): EnterpriseItem[] {
@@ -190,12 +217,21 @@ class SqliteEnterpriseStore implements EnterpriseStore {
     return rows.map(this.rowToItem);
   }
 
-  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>): EnterpriseItem | undefined {
-    const existing = this.db.prepare('SELECT * FROM enterprise_queue WHERE itemId = ?').get(itemId) as SqliteRow | undefined;
-    if (!existing) return undefined;
-    const updated = { ...this.rowToItem(existing), ...patch } as EnterpriseItem;
-    this.saveQueueItem(updated);
-    return updated;
+  updateQueueItem(itemId: string, patch: Partial<EnterpriseItem>, actor='enterprise_store_internal'): EnterpriseItem | undefined {
+    const status = nextStatus(patch);
+    return this.db.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM enterprise_queue WHERE itemId=?').get(itemId) as SqliteRow | undefined;
+      if (!existing) return undefined;
+      const prior = this.rowToItem(existing);
+      if (prior.status === status) return prior;
+      if (prior.status === 'approved' || prior.status === 'blocked') throw new Error('Approval already decided');
+      const result = this.db.prepare('UPDATE enterprise_queue SET status=?, updatedAt=? WHERE itemId=? AND status=?')
+        .run(status,new Date().toISOString(),itemId,prior.status);
+      if (result.changes !== 1) throw new Error('Approval changed concurrently');
+      const updated = {...prior, status};
+      this.appendEvent(decisionEvent(updated,actor));
+      return updated;
+    }).immediate();
   }
 
   appendEvent(event: EnterpriseEvent): void {
@@ -203,7 +239,7 @@ class SqliteEnterpriseStore implements EnterpriseStore {
       .prepare(
         `
       INSERT INTO enterprise_events (eventId, agentId, operation, summary, payload, timestamp)
-      VALUES (@eventId, @agentId, @operation, @summary, @payload, @timestamp)
+      VALUES (@eventId, @agentId, @operation, @summary, @payload, @timestamp) ON CONFLICT(eventId) DO NOTHING
     `
       )
       .run({
@@ -276,13 +312,33 @@ class SqliteEnterpriseStore implements EnterpriseStore {
 let sharedStore: EnterpriseStore | undefined;
 
 export function getEnterpriseStore(): EnterpriseStore {
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) throw new Error('Isolated preview store unavailable');
   if (sharedStore) return sharedStore;
+  const explicit = process.env.ENTERPRISE_STORE_TYPE?.trim().toLowerCase();
+  const redis = getRedis();
+  const remote = Boolean(process.env.OCI_CANONICAL_URL?.trim() && process.env.OCI_CANONICAL_API_KEY?.trim());
+  const canonicalMode = process.env.CANONICAL_STORE_TYPE?.trim().toLowerCase();
+  if ((explicit === 'upstash' || (!explicit && !remote && redis && canonicalMode !== 'memory' && canonicalMode !== 'sqlite')) && redis) {
+    sharedStore = new DurableEnterpriseStore(redis, process.env.CANONICAL_REDIS_PREFIX?.trim() || 'canonical');
+    return sharedStore;
+  }
+  if (explicit === 'upstash' || process.env.VERCEL || (process.env.NODE_ENV === 'production' && !shouldUseSqlite())) {
+    throw new Error('Durable enterprise store unavailable');
+  }
   if (shouldUseSqlite()) {
     sharedStore = new SqliteEnterpriseStore(defaultSqlitePath());
     return sharedStore;
   }
   sharedStore = new MemoryEnterpriseStore();
   return sharedStore;
+}
+
+export async function checkEnterpriseStoreReadiness(): Promise<void> {
+  const store = getEnterpriseStore();
+  if (!(store instanceof DurableEnterpriseStore || store instanceof SqliteEnterpriseStore)) {
+    throw new Error('Durable enterprise store unavailable');
+  }
+  await store.checkReadiness();
 }
 
 export function resetEnterpriseStore(): void {

@@ -1,10 +1,11 @@
-import { randomUUID } from 'crypto';
+import { isPreviewIsolation, hasIsolatedPreviewStore, isPreviewFixtureEmail } from '@/lib/preview-isolation';
+import { createHash, randomUUID } from 'crypto';
 import { after, NextResponse } from 'next/server.js';
-import { buildRevenueIntakeProof } from '@/lib/revenue-command-intake';
+import { buildRevenueIntakeProof, validatedServiceLane } from '@/lib/revenue-command-intake';
 import { getCanonicalStore } from '@/lib/canonical-store';
 import { triageDispatchRequest } from '@/lib/dispatch-triage';
 import { getRedis } from '@/lib/redis';
-import { isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { isCanonicalStoreDurable, isCanonicalStoreInstanceDurable } from '@/lib/canonical-store';
 import { buildPhoenixRfqConversionEvent } from '@/lib/phoenix-rfq-conversion';
 
 export const runtime = 'nodejs';
@@ -55,7 +56,7 @@ async function isRateLimited(key: string): Promise<boolean> {
   if (process.env.NODE_ENV === 'production' && !redis) throw new Error('Shared rate limiter is not configured');
   if (redis) {
     const bucket = Math.floor(Date.now() / rateLimitWindowMs);
-    const redisKey = `dispatch:rate:${bucket}:${key}`;
+    const redisKey = `${isPreviewIsolation() ? process.env.CANONICAL_REDIS_PREFIX + ':' : ''}dispatch:rate:${bucket}:${key}`;
     const [count] = await redis.multi().incr(redisKey).expire(redisKey, 120).exec<[number, number]>();
     return count > rateLimitMax;
   }
@@ -72,6 +73,23 @@ async function isRateLimited(key: string): Promise<boolean> {
 function asCleanString(formData: FormData, field: string): string {
   const value = formData.get(field);
   return typeof value === 'string' ? value.trim() : '';
+}
+
+// Fingerprint the normalized complete submission, including optional attachment
+// bytes. Empty file controls and absent optional fields are equivalent on replay.
+async function submissionFingerprint(formData: FormData): Promise<string> {
+  const fields: Array<[string, string | { name: string; type: string; bytes: string }]> = [];
+  for (const [name, value] of formData.entries()) {
+    if (name === 'idempotencyKey') continue;
+    if (typeof value === 'string') {
+      if (value.trim()) fields.push([name, value.trim()]);
+    } else if (value.size > 0) {
+      fields.push([name, { name: value.name, type: value.type,
+        bytes: createHash('sha256').update(Buffer.from(await value.arrayBuffer())).digest('hex') }]);
+    }
+  }
+  fields.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 
 function escapeHtml(value: string): string {
@@ -126,8 +144,11 @@ function validateFormData(formData: FormData): string | null {
   const email = asCleanString(formData, 'email');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Invalid email address.';
 
+  if (formData.getAll('serviceType').length !== 1) return 'Select exactly one service type.';
+  if ([...new Set(formData.keys())].some(key => formData.getAll(key).length !== 1)) return 'Duplicate submission fields are not permitted.';
   const attachment = getAttachmentFile(formData);
   if (attachment) {
+    if (validatedServiceLane(asCleanString(formData, 'serviceType')) !== 'Dispatch') return 'Attachments require a confirmed IT service; submit text for review without the attachment and keep your original file.';
     if (!acceptedFileTypes.includes(attachment.type)) return 'Attachment must be PDF, JPG, or PNG.';
     if (attachment.size > maxFileSize) return 'Attachment must be 10 MB or smaller.';
   }
@@ -286,23 +307,25 @@ function buildRequesterReceiptHtml(formData: FormData, dispatchId: string): stri
   return emailShell('Dispatch Request Received', `Already Here LLC receipt confirmation — ${dispatchId}`, body);
 }
 
-async function sendResendEmail(payload: Record<string, unknown>): Promise<string> {
+class DefinitiveDispatchRejection extends Error {}
+async function sendResendEmail(payload: Record<string, unknown>, key: string): Promise<string> {
   const apiKey = process.env.RESEND_API_KEY!;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(payload), cache: 'no-store', redirect: 'error'
   });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({})) as { message?: string };
-    throw new Error(err.message || 'Resend API rejected the request.');
+    if ([400,401,403,404,422].includes(res.status)) throw new DefinitiveDispatchRejection('Resend definitively rejected dispatch email.');
+    throw new Error('Resend outcome uncertain; manual reconciliation required.');
   }
   const data = await res.json().catch(() => ({} as {id?: string}));
-  return data.id ?? '';
+  if (typeof data.id !== 'string' || !data.id.trim()) throw new Error('Resend returned no confirmed receipt ID.');
+  return data.id;
 }
 
-async function sendViaResend(formData: FormData, dispatchId: string): Promise<string> {
+async function sendViaResend(formData: FormData, dispatchId: string): Promise<{receipt:string;requesterReceiptConfirmed:boolean}> {
   const to = process.env.DISPATCH_TO_EMAIL!;
   const requesterEmail = asCleanString(formData, 'email');
   const serviceType = asCleanString(formData, 'serviceType');
@@ -317,16 +340,18 @@ async function sendViaResend(formData: FormData, dispatchId: string): Promise<st
     html: buildDispatchHtml(formData, dispatchId),
     attachments,
     reply_to: requesterEmail
-  });
+  }, `dispatch-inbox/${dispatchId}`);
 
-  await sendResendEmail({
+  // Primary dispatch accepted; requester mail cannot trigger another inbox send or fallback.
+  let requesterReceiptConfirmed = false;
+  try { await sendResendEmail({
     from: dispatchFromEmail,
     to: [requesterEmail],
     subject: `Dispatch request received — ${dispatchId}`,
     html: buildRequesterReceiptHtml(formData, dispatchId),
     reply_to: dispatchAddress
-  });
-  return resendEmailId;
+  }, `dispatch-requester/${dispatchId}`); requesterReceiptConfirmed=true; } catch { /* independent requester receipt unresolved, not primary failure */ }
+  return {receipt:resendEmailId, requesterReceiptConfirmed};
 }
 
 /**
@@ -368,11 +393,14 @@ async function sendViaFormspree(formData: FormData, dispatchId: string): Promise
   const endpoint = process.env.FORMSPREE_ENDPOINT!;
   formData.set('dispatchId', dispatchId);
   formData.set('recordLocation', 'Formspree submission payload');
-  const res = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' }, body: formData, cache: 'no-store' });
+  const res = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' }, body: formData, cache: 'no-store', redirect:'error' });
   if (!res.ok) {
-    const payload = await res.json().catch(() => null) as { errors?: Array<{ message?: string }> } | null;
-    throw new Error(payload?.errors?.[0]?.message || 'Formspree rejected the submission.');
+    throw new Error('Formspree did not confirm the submission.');
   }
+  const result=await res.json().catch(()=>null);
+  // Formspree official JS client recognizes a success body by nonempty 'next'.
+  // Do not follow it or treat stripe challenges, error bodies, or bare 2xx as acceptance.
+  if(!result || typeof result.next!=='string' || !result.next.trim() || result.error || result.errors || result.stripe)throw new Error('Formspree receipt unconfirmed.');
 }
 
 type DispatchDelivery = {
@@ -380,33 +408,22 @@ type DispatchDelivery = {
   resendEmailId: string | null;
   failoverUsed: boolean;
   providerErrors: string[];
+  requesterReceiptConfirmed?: boolean;
 };
 
-const providerMaxAttempts = 2;
-
 async function deliverDispatch(formData: FormData, dispatchId: string, hasResend: boolean, hasFormspree: boolean): Promise<DispatchDelivery> {
-  const providerErrors: string[] = [];
-
+  const providerErrors: string[]=[];
   if (hasResend) {
-    for (let attempt = 1; attempt <= providerMaxAttempts; attempt += 1) {
-      try {
-        const resendEmailId = await sendViaResend(formData, dispatchId);
-        return { delivery: 'resend', resendEmailId, failoverUsed: false, providerErrors };
-      } catch (error) {
-        providerErrors.push(`resend attempt ${attempt}: ${error instanceof Error ? error.message : 'send failed'}`);
-      }
-    }
+    try { const sent=await sendViaResend(formData,dispatchId); return {delivery:'resend',resendEmailId:sent.receipt,requesterReceiptConfirmed:sent.requesterReceiptConfirmed,failoverUsed:false,providerErrors}; }
+    catch(error){ if (!(error instanceof DefinitiveDispatchRejection)) throw error; providerErrors.push('Resend definitively rejected dispatch.'); }
   }
-
-  if (hasFormspree) {
-    await sendViaFormspree(formData, dispatchId);
-    return { delivery: 'formspree', resendEmailId: null, failoverUsed: hasResend && providerErrors.length > 0, providerErrors };
-  }
-
-  throw new Error(providerErrors.join(' | ') || 'No dispatch delivery provider configured.');
+  if(hasFormspree){await sendViaFormspree(formData,dispatchId);return {delivery:'formspree',resendEmailId:null,failoverUsed:hasResend,providerErrors};}
+  throw new Error('No dispatch delivery receipt confirmed.');
 }
 
 export async function POST(request: Request) {
+  const previewOnly = isPreviewIsolation();
+  if (previewOnly && !hasIsolatedPreviewStore()) return NextResponse.json({message:'Isolated preview store unavailable.'},{status:503});
   const clientKey = getClientKey(request);
   if (process.env.NODE_ENV === 'production' && clientKey === 'unknown') {
     return NextResponse.json({ message: 'Dispatch protection is temporarily unavailable.' }, { status: 503 });
@@ -420,16 +437,20 @@ export async function POST(request: Request) {
   const formData = await request.formData();
   const validationError = validateFormData(formData);
   if (validationError) return NextResponse.json({ message: validationError }, { status: 400 });
+  if (previewOnly && !isPreviewFixtureEmail(asCleanString(formData,'email'))) return NextResponse.json({message:'Preview accepts synthetic .invalid email addresses only.'},{status:400});
+  if (previewOnly && getAttachmentFile(formData)) return NextResponse.json({message:'Preview does not accept attachments.'},{status:400});
 
   const url = new URL(request.url);
   const localProofMode = process.env.NODE_ENV !== 'production' && (request.headers.get('x-ah-local-proof') === 'true' || url.searchParams.get('mode') === 'local-proof');
-  const hasResend = !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
-  const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
+  const hasResend = !previewOnly && !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
+  const hasFormspree = !previewOnly && !!process.env.FORMSPREE_ENDPOINT;
   const rawIdempotencyKey = asCleanString(formData, 'idempotencyKey');
   const idempotencyKey = idempotencyKeyPattern.test(rawIdempotencyKey) ? rawIdempotencyKey : '';
   const dispatchId = idempotencyKey ? `AH-${idempotencyKey}` : generateDispatchId();
   const triage = buildDispatchTriage(formData);
   const revenueSpine = buildRevenueSpineProof(dispatchId, formData, idempotencyKey || undefined);
+  const reviewOnly = revenueSpine.lane !== 'Dispatch';
+  if ((previewOnly || reviewOnly || !localProofMode) && !idempotencyKey) return NextResponse.json({ message: 'A valid submission key is required. Refresh and retry.' }, { status: 400 });
   if (process.env.NODE_ENV === 'production' && !isCanonicalStoreDurable()) {
     return NextResponse.json({ message: 'Durable dispatch intake is unavailable.', dispatchId }, { status: 503 });
   }
@@ -437,18 +458,33 @@ export async function POST(request: Request) {
   // Exactly-once intake: the client mints an idempotency key per submission
   // intent and replays resend it verbatim. A key already 'done' returns its
   // original result instead of creating a second dispatch/email.
-  const store = getCanonicalStore();
-  const deduplicatedResponse = (prior: Record<string, unknown> | undefined) => NextResponse.json({
+  let store: ReturnType<typeof getCanonicalStore>;
+  try { store = getCanonicalStore(); } catch { return NextResponse.json({message:'Durable dispatch intake is unavailable.',dispatchId},{status:503}); }
+  if (process.env.NODE_ENV === 'production' && !isCanonicalStoreInstanceDurable(store)) {
+    return NextResponse.json({ message: 'Durable dispatch intake is unavailable.', dispatchId }, { status: 503 });
+  }
+  const fingerprint = idempotencyKey ? await submissionFingerprint(formData) : null;
+  const conflict = () => NextResponse.json({ code: 'submission_key_conflict', message: 'Submission key is bound to another or unverified prior request. Contact dispatch for reconciliation; do not blindly resubmit.' }, { status: 409 });
+  const reconciliationHold = () => NextResponse.json({code:'submission_key_conflict', dispatchId, message:'Prior delivery could not be confirmed. Keep this reference and contact dispatch; do not resubmit.'},{status:409});
+  const deduplicatedResponse = (prior: Record<string, unknown>) => NextResponse.json({
     ok: true,
     deduplicated: true,
     dispatchId: typeof prior?.dispatch_id === 'string' ? prior.dispatch_id : dispatchId,
-    message: 'Submission already received.'
+    message: 'Submission already received.',
+    delivery: prior?.delivery,
+    requesterReceiptConfirmed: prior?.requester_receipt_confirmed ?? null,
+    reviewRequired: prior?.delivery === 'canonical_review_only' || prior?.delivery === 'preview_canonical_only',
+    previewOnly: prior?.delivery === 'preview_canonical_only',
+    ...(prior?.delivery === 'preview_canonical_only' ? { persistedExternally: false } : {})
   });
   let idempotencyClaimed = false;
   if (idempotencyKey) {
     let claim: 'claimed' | 'done' | 'in_progress';
     try {
-      claim = await store.claimEvent(idempotencyTable, idempotencyKey, { created_at: new Date().toISOString(), source: 'dispatch' }, { leaseMs: idempotencyLeaseMs });
+      const existing = await store.getRecord(idempotencyTable, idempotencyKey);
+      if (existing && existing.promotion_fingerprint !== fingerprint) return conflict();
+      if(existing && existing.status==='processing' && !reviewOnly && !localProofMode && existing.source!=='dispatch_v2')return reconciliationHold();
+      claim = await store.claimEvent(idempotencyTable, idempotencyKey, { created_at: new Date().toISOString(), source: 'dispatch_v2', promotion_fingerprint: fingerprint }, { leaseMs: idempotencyLeaseMs });
     } catch {
       // Fail closed: without the atomic claim there is no dedupe guarantee —
       // every fallback (read-then-proceed, best-effort marker) opens a race
@@ -458,9 +494,17 @@ export async function POST(request: Request) {
     }
     if (claim === 'done') {
       const prior = await store.getRecord(idempotencyTable, idempotencyKey).catch(() => undefined);
+      if (!prior) return NextResponse.json({ message: 'Receipt temporarily unavailable. Retry with the same key.' }, { status: 503 });
+      if (prior.promotion_fingerprint !== fingerprint) return conflict();
+      if(prior.dispatch_id!==dispatchId || !['resend','formspree','canonical_review_only',...(localProofMode?['local_proof_only']:[]),...(previewOnly?['preview_canonical_only']:[])].includes(String(prior.delivery)))return reconciliationHold();
+      if(previewOnly && prior.delivery!=='preview_canonical_only')return reconciliationHold();
+      if(prior.delivery==='resend' && (typeof prior.provider_receipt!=='string' || !prior.provider_receipt.trim() || prior.provider_confirmed!==true))return reconciliationHold();
+      if(prior.delivery==='formspree' && prior.provider_confirmed!==true)return reconciliationHold();
       return deduplicatedResponse(prior);
     }
     if (claim === 'in_progress') {
+      const existing = await store.getRecord(idempotencyTable, idempotencyKey).catch(() => undefined);
+      if (existing && existing.promotion_fingerprint !== fingerprint) return conflict();
       return NextResponse.json({ message: 'Identical submission is already being processed.' }, { status: 409 });
     }
     idempotencyClaimed = true;
@@ -471,7 +515,7 @@ export async function POST(request: Request) {
     const leadId = revenueSpine.databaseReadyWrites.find(write => write.table === 'leads')?.id;
     const opportunityId = revenueSpine.databaseReadyWrites.find(write => write.table === 'opportunities')?.id;
     const canonicalDispatchId = revenueSpine.databaseReadyWrites.find(write => write.table === 'dispatches')?.id;
-    const boundRecord = { ...record, source: 'dispatch', lead_id: leadId ?? null, opportunity_id: opportunityId ?? null, canonical_dispatch_id: canonicalDispatchId ?? null };
+    const boundRecord: Record<string,unknown> = { ...record, promotion_fingerprint: fingerprint, source: 'dispatch_v2', lead_id: leadId ?? null, opportunity_id: opportunityId ?? null, canonical_dispatch_id: canonicalDispatchId ?? null };
 
     // A terminal write that fails leaves the key in 'processing', so a replay
     // would reclaim it after the lease and deliver again — retry before giving up.
@@ -482,13 +526,48 @@ export async function POST(request: Request) {
         action: 'upsert',
         record: boundRecord
       }]).catch(() => null);
-      if (result?.ok) return;
+      if(result?.ok){const persisted=await store.getRecord(idempotencyTable,idempotencyKey).catch(()=>undefined);if(persisted && Object.entries(boundRecord).every(([key,value])=>JSON.stringify(persisted[key])===JSON.stringify(value)))return true;}
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
+    return false;
   };
 
+  // Never rewrite a possibly delivered intake during recovery. The guard is
+  // independent of receipt settlement and uses a distinct globally unique ID.
+  const providerIntentId = `provider-${idempotencyKey}`;
+  if (!reviewOnly && !localProofMode && !previewOnly) {
+    try {
+      if (await store.getRecord('dispatch_provider_intent', providerIntentId)) return reconciliationHold();
+    } catch { return NextResponse.json({message:'Dispatch reservation unavailable.'},{status:503}); }
+  }
   const writeResult = await store.executeWrites(revenueSpine.databaseReadyWrites);
   if (!writeResult.ok) return NextResponse.json({ message: 'Dispatch intake could not be recorded.', dispatchId }, { status: 503 });
+
+  if (previewOnly) {
+    // No provider branch, nurture, external notification, or live dispatch receipt.
+    // The actual classification and canonical graph still use the isolated store.
+    const confirmed = (await Promise.all(revenueSpine.databaseReadyWrites.map(w=>store.getRecord(w.table,w.id).catch(()=>undefined)))).every(Boolean);
+    if (!confirmed) return NextResponse.json({message:'Preview graph receipt unconfirmed.',dispatchId},{status:503});
+    const settled = await settleIdempotencyKey({status:'done',dispatch_id:dispatchId,delivery:'preview_canonical_only',completed_at:new Date().toISOString()});
+    if (!settled) return NextResponse.json({message:'Preview receipt unconfirmed.',dispatchId},{status:503});
+    return NextResponse.json({ok:true,dispatchId,delivery:'preview_canonical_only',previewOnly:true,reviewRequired:true,
+      persistedExternally:false,recordLocation:'isolated_preview_canonical_store',message:'Synthetic preview record saved. No external delivery or technician dispatch.'});
+  }
+
+  if (reviewOnly) {
+    // Existing canonical review record only. Never call dispatch delivery, nurture
+    // conversion, Formspree or downstream notification for review-only requests.
+    const settled = await settleIdempotencyKey({
+      status: 'done', dispatch_id: dispatchId, delivery: 'canonical_review_only',
+      completed_at: new Date().toISOString()
+    });
+    if (!settled) return NextResponse.json({ message: 'Review receipt not confirmed. Retry with the same key.' }, { status: 503 });
+    return NextResponse.json({
+      ok: true, dispatchId, delivery: 'canonical_review_only',
+      recordLocation: 'canonical_service_review', reviewRequired: true,
+      persistedExternally: false, message: 'Request saved for service review. No technician has been dispatched.'
+    });
+  }
 
   if (!localProofMode && !hasResend && !hasFormspree) {
     return NextResponse.json({ message: 'Dispatch delivery is unavailable. Contact dispatch@alreadyherellc.com directly.', dispatchId }, { status: 503 });
@@ -496,7 +575,7 @@ export async function POST(request: Request) {
 
   if (localProofMode) {
     if (idempotencyClaimed) {
-      await settleIdempotencyKey({ status: 'done', dispatch_id: dispatchId, delivery: 'local_proof_only', completed_at: new Date().toISOString() });
+      if(!await settleIdempotencyKey({ status: 'done', dispatch_id: dispatchId, delivery: 'local_proof_only', completed_at: new Date().toISOString() }))return NextResponse.json({message:'Proof receipt unavailable.'},{status:503});
     }
     return NextResponse.json({
       ok: true,
@@ -509,8 +588,17 @@ export async function POST(request: Request) {
     });
   }
 
+  // Permanently reserve the external delivery attempt before any provider call.
+  // Never reclaim after an uncertain send, including after process restart.
+  try {
+    const intent=await store.claimEvent('dispatch_provider_intent',providerIntentId,{source:'dispatch_v2',promotion_fingerprint:fingerprint},{leaseMs:Number.MAX_SAFE_INTEGER});
+    if(intent!=='claimed')return reconciliationHold();
+    const persisted=await store.getRecord('dispatch_provider_intent',providerIntentId);
+    if(persisted?.status!=='processing'||persisted?.promotion_fingerprint!==fingerprint)return NextResponse.json({message:'Dispatch reservation not confirmed.'},{status:503});
+  } catch { return NextResponse.json({message:'Dispatch reservation unavailable.'},{status:503}); }
   try {
     const delivery = await deliverDispatch(formData, dispatchId, hasResend, hasFormspree);
+    if(!await settleIdempotencyKey({status:'done',dispatch_id:dispatchId,delivery:delivery.delivery,provider_receipt:delivery.resendEmailId,provider_confirmed:true,requester_receipt_confirmed:delivery.requesterReceiptConfirmed??null,completed_at:new Date().toISOString()}))return reconciliationHold();
 
     // Only a successfully delivered RFQ can advance an attributed lead.
     // This request cannot book a job or move an invoice to paid.
@@ -545,9 +633,6 @@ export async function POST(request: Request) {
       ).catch(() => {});
     }
 
-    if (idempotencyClaimed) {
-      await settleIdempotencyKey({ status: 'done', dispatch_id: dispatchId, delivery: delivery.delivery, completed_at: new Date().toISOString() });
-    }
 
     return NextResponse.json({
       ok: true,
@@ -557,12 +642,15 @@ export async function POST(request: Request) {
       failoverUsed: delivery.failoverUsed,
       providerErrors: delivery.providerErrors.length ? delivery.providerErrors : undefined,
       persistedExternally: true,
+      requesterReceiptConfirmed:delivery.requesterReceiptConfirmed??null,
       nurtureStopSent,
       triage,
       revenueSpine
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Dispatch submission failed.';
+    const prior=await store.getRecord(idempotencyTable,idempotencyKey).catch(()=>undefined);
+    if(prior?.provider_confirmed===true && prior?.promotion_fingerprint===fingerprint) return deduplicatedResponse(prior);
     if (idempotencyClaimed) {
       // Delivery may have partially succeeded (e.g. the dispatch email was
       // accepted but the requester receipt failed). The lead is already
@@ -577,11 +665,12 @@ export async function POST(request: Request) {
         completed_at: new Date().toISOString()
       });
     }
-    return NextResponse.json({ message, dispatchId, triage, revenueSpine }, { status: 502 });
+    return reconciliationHold();
   }
 }
 
 export async function GET() {
+  if(isPreviewIsolation()) return NextResponse.json({ok:true,status:'ok',service:'dispatch',delivery:'preview_canonical_only',previewOnly:true,externalDeliveryEnabled:false,isolatedStoreConfigured:hasIsolatedPreviewStore()},{headers:{'Cache-Control':'no-store'}});
   const hasResend = !!process.env.RESEND_API_KEY && !!process.env.DISPATCH_TO_EMAIL;
   const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
   const delivery = hasResend ? 'resend' : hasFormspree ? 'formspree' : 'local_proof_only';

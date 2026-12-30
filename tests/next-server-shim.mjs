@@ -14,6 +14,7 @@ export function after(callback) {
 }
 
 export class NextResponse extends WebResponse {
+  static next() { return new WebResponse(null, {status:200,headers:{'x-middleware-next':'1'}}); }
   static json(body, init = {}) {
     const headers = new WebHeaders(init.headers || {});
     if (!headers.has('content-type')) {

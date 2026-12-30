@@ -54,19 +54,19 @@ try{
  assert.equal(job.requested_date,'2026-12-29');assert.equal(job.requested_time,'09:45');
  assert.equal(job.requested_window,'Same-day preferred');
  const publicGet=path=>new Request('http://localhost'+path);
- assert.equal((await workOrdersGet(publicGet('/api/work-orders?id='+result.jobId))).status,404);
+ assert.equal((await workOrdersGet(publicGet('/api/work-orders?id='+result.jobId))).status,401);
  assert.equal((await autoGet(publicGet('/api/autoworks/intake?id='+result.jobId))).status,404);
- assert.equal((await (await workOrdersGet(publicGet('/api/work-orders'))).json()).count,0);
+ assert.equal((await workOrdersGet(publicGet('/api/work-orders'))).status,401);
  process.env.AHFOS_INTERNAL_API_KEY='isolated-test-internal-key';
  const privateRead=await workOrdersGet(new Request('http://localhost/api/work-orders?id='+result.jobId,{headers:{'x-api-key':'isolated-test-internal-key'}}));
  assert.equal(privateRead.status,200);assert.equal((await privateRead.json()).record.site_address,'123 Synthetic Test Lane');
- delete process.env.AHFOS_INTERNAL_API_KEY;
 
  await store.executeWrites([{table:'technicians',id:'tech_'+'9'.repeat(16),action:'insert',record:{name:'Synthetic technician',status:'approved'}}]);
- const assignRequest=new Request('http://localhost/api/assignments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workOrderId:result.jobId,technicianId:'tech_'+'9'.repeat(16),assignedBy:'untrusted'})});
+ const assignRequest=new Request('http://localhost/api/assignments',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':'isolated-test-internal-key'},body:JSON.stringify({workOrderId:result.jobId,technicianId:'tech_'+'9'.repeat(16),assignedBy:'untrusted'})});
  assert.equal((await assignPOST(assignRequest)).status,403);
  const spoof={source:'website_dispatch_promotion',customerName:'Synthetic Spoof',company:'Synthetic LLC',email:'fake@example.invalid',siteAddress:'Fake',siteCity:'Phoenix',siteState:'AZ',scope:'Fake',serviceType:'Network',locationCity:'Phoenix',locationState:'AZ',complaint:'Fake'};
- for(const [path,handler] of [['/api/work-orders',workOrdersPost],['/api/autoworks/intake',autoPost]])assert.equal((await handler(new Request('http://localhost'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spoof)}))).status,403);
+ for(const [path,handler] of [['/api/work-orders',workOrdersPost],['/api/autoworks/intake',autoPost]])assert.equal((await handler(new Request('http://localhost'+path,{method:'POST',headers:{'Content-Type':'application/json','x-api-key':'isolated-test-internal-key'},body:JSON.stringify(spoof)}))).status,403);
+ delete process.env.AHFOS_INTERNAL_API_KEY;
 
 
  const retries=await Promise.all(Array.from({length:20},()=>promote(verified)));assert.ok(retries.every(r=>r.status===200));assert.equal((await store.queryTable('jobs')).length,1);

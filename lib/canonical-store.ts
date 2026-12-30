@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore } from './preview-isolation';
 import { canonicalId } from './canonical-ids';
 import { getRedis } from './redis';
 import type { Redis } from '@upstash/redis';
@@ -49,8 +50,15 @@ export interface CanonicalStore {
   recordReviewAction(input: ReviewActionInput): Promise<string>;
   getRecord(table: string, id: string): Promise<Record<string, unknown> | undefined>;
   queryTable(table: string, limit?: number): Promise<Record<string, unknown>[]>;
+  queryTablePage?(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]>;
   queryAll(limit?: number): Promise<Record<string, unknown>[]>;
   close(): void;
+}
+
+function validatePage(offset: number, limit: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('Invalid canonical page bounds');
+  }
 }
 
 function defaultSqlitePath(): string {
@@ -98,6 +106,8 @@ function upstashKeyPrefix(): string {
 }
 
 function shouldUseRemote(): { url: string; apiKey: string } | undefined {
+  // A preview must not select inherited production OCI credentials.
+  if (isPreviewIsolation()) return undefined;
   const url = process.env.OCI_CANONICAL_URL?.trim();
   const apiKey = process.env.OCI_CANONICAL_API_KEY?.trim();
   if (url && apiKey) return { url: url.replace(/\/$/, ''), apiKey };
@@ -162,6 +172,8 @@ class MemoryCanonicalStore implements CanonicalStore {
   async claimEvent(table: string, id: string, record: Record<string, unknown>, opts: { leaseMs: number }): Promise<'claimed' | 'done' | 'in_progress'> {
     const key = this.key(table, id);
     const existing = this.records.get(key);
+    if (existing && typeof record.promotion_fingerprint === 'string' &&
+        existing.promotion_fingerprint !== record.promotion_fingerprint) return 'in_progress';
     if (existing?.status === 'done') return 'done';
     if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) return 'in_progress';
     this.records.set(key, { ...record, id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1 });
@@ -287,6 +299,13 @@ class MemoryCanonicalStore implements CanonicalStore {
     ).slice(0, limit);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    return clone([...this.records.entries()].filter(([key])=>key.startsWith(`${table}:`)).map(([,record])=>record))
+      .sort((a,b)=>String(b.created_at??'').localeCompare(String(a.created_at??'')) || String(b.id??'').localeCompare(String(a.id??'')))
+      .slice(offset,offset+limit);
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     return clone([...this.records.values()]).sort(
       (left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? ''))
@@ -317,7 +336,9 @@ class SqliteCanonicalStore implements CanonicalStore {
       const row = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name = ? AND id = ?').get(table, id) as { payload: string } | undefined;
       const existing = row ? JSON.parse(row.payload) as Record<string, unknown> : undefined;
       let outcome: 'claimed' | 'done' | 'in_progress' = 'claimed';
-      if (existing?.status === 'done') outcome = 'done';
+      if (existing && typeof record.promotion_fingerprint === 'string' &&
+          existing.promotion_fingerprint !== record.promotion_fingerprint) outcome = 'in_progress';
+      else if (existing?.status === 'done') outcome = 'done';
       else if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) outcome = 'in_progress';
       if (outcome === 'claimed') {
         const now = isoNow();
@@ -459,6 +480,13 @@ class SqliteCanonicalStore implements CanonicalStore {
     return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const rows = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
+      .all(table,limit,offset) as Array<{payload:string}>;
+    return rows.map(row=>JSON.parse(row.payload) as Record<string,unknown>);
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     const rows = this.db
       .prepare('SELECT payload FROM canonical_records ORDER BY created_at DESC LIMIT ?')
@@ -589,6 +617,16 @@ class RemoteCanonicalStore implements CanonicalStore {
 
   async queryTable(table: string, limit = 1000): Promise<Record<string, unknown>[]> {
     return this.get<Record<string, unknown>[]>(`/query/${encodeURIComponent(table)}?limit=${limit}`);
+  }
+
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    // Separate versioned route; never trust a legacy remote query that ignores offset.
+    const result = await this.get<{schema:number; offset:number; limit:number; records: Record<string,unknown>[] }>(`/query-page/${encodeURIComponent(table)}?limit=${limit}&offset=${offset}`);
+    if (result.schema!==1 || result.offset!==offset || result.limit!==limit || !Array.isArray(result.records) || result.records.length>limit) {
+      throw new Error('Remote canonical pagination unavailable or invalid');
+    }
+    return result.records;
   }
 
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
@@ -837,6 +875,14 @@ export class UpstashCanonicalStore implements CanonicalStore {
     return this.readMany(ids.map((id) => this.recordKey(table, id)));
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const ids=await this.client.zrangeRev(this.tableKey(table),offset,offset+limit-1);
+    const records=await this.readMany(ids.map(id=>this.recordKey(table,id)));
+    if(records.length!==ids.length || records.some((record,i)=>record.id!==ids[i])) throw new Error('Incomplete canonical page');
+    return records;
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     if (limit <= 0) return [];
     const members = await this.client.zrangeRev(this.allKey(), 0, limit - 1);
@@ -856,6 +902,7 @@ export class UpstashCanonicalStore implements CanonicalStore {
 let sharedStore: CanonicalStore | undefined;
 
 export function getCanonicalStore(): CanonicalStore {
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) throw new Error('Isolated preview store unavailable');
   if (sharedStore) return sharedStore;
   const remoteConfig = shouldUseRemote();
   if (remoteConfig) {

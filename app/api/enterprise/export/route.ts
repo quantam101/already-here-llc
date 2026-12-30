@@ -36,8 +36,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Invalid input', issues: parseResult.error.issues }, { status: 400 });
   }
 
+  try {
   const store = getEnterpriseStore();
-  const item = store.getQueue().find((entry) => entry.itemId === parseResult.data.itemId);
+  const item = (await store.getQueue()).find((entry) => entry.itemId === parseResult.data.itemId);
   if (!item) {
     return NextResponse.json({ error: 'Item not found' }, { status: 404 });
   }
@@ -51,6 +52,8 @@ export async function GET(request: Request) {
     headers: {
       'Content-Type': format === 'pdf' ? 'application/pdf' : 'application/octet-stream',
       'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control':'private, no-store',
     },
   });
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }

@@ -1,3 +1,4 @@
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { DispatchForm } from '@/components/DispatchForm';
@@ -35,6 +36,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     <div className="container-shell py-10 lg:py-14">
       <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
         <div className="lg:col-span-2">
+          {isPreviewIsolation() && <p role="status" className="mb-4 rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm font-semibold text-amber-900">Isolated preview only. Use synthetic example.invalid data. No attachments, email, external notification or technician dispatch will be sent.</p>}
           <span className="eyebrow">IT support & service intake</span>
           <h1 className="section-title mt-5">Request a quote or IT support.</h1>
           <p className="section-copy">
