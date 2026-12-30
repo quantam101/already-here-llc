@@ -188,7 +188,6 @@ function buildRevenueSpineProof(dispatchId: string, formData: FormData, dedupeKe
   const siteCity = asCleanString(formData, 'siteCity');
   return buildRevenueIntakeProof({
     source: 'website_dispatch_form',
-    campaignAttribution: readDispatchCampaign(formData),
     fullName: asCleanString(formData, 'fullName'),
     company: asCleanString(formData, 'company'),
     email: asCleanString(formData, 'email'),
@@ -202,7 +201,7 @@ function buildRevenueSpineProof(dispatchId: string, formData: FormData, dedupeKe
     requestedTime: asCleanString(formData, 'requestedTime') || undefined,
     requestedWindow: asCleanString(formData, 'requestedWindow') || undefined,
     estimatedValueCents: asCleanString(formData, 'message').includes('$500') ? 50000 : 0
-  }, dedupeKey);
+  }, dedupeKey, readDispatchCampaign(formData));
 }
 
 async function buildAttachments(formData: FormData, dispatchId: string): Promise<ResendAttachment[]> {

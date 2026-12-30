@@ -9,7 +9,6 @@ export type IntakePriority = 'P0' | 'P1' | 'P2';
 export interface RevenueIntakeInput {
   source: string;
   sourceId?: string;
-  campaignAttribution?: DispatchCampaignAttribution;
   channel?: 'web' | 'email' | 'sms' | 'voice' | 'photo' | 'unknown';
   fullName: string;
   company: string;
@@ -113,7 +112,7 @@ function moduleWrite(lane: IntakeLane, opportunityId: string, contactId: string,
   return null;
 }
 
-export function buildRevenueIntakeProof(input: RevenueIntakeInput, dedupeKey?: string): RevenueIntakeProof {
+export function buildRevenueIntakeProof(input: RevenueIntakeInput, dedupeKey?: string, campaignAttribution?: DispatchCampaignAttribution): RevenueIntakeProof {
   const submittedAt = input.submittedAt || new Date().toISOString();
   const lane = classifyRevenueIntake(input);
   const { priority, score } = scoreRevenueIntake(input, lane);
@@ -140,7 +139,7 @@ export function buildRevenueIntakeProof(input: RevenueIntakeInput, dedupeKey?: s
   const writes: DatabaseReadyWrite[] = [
     { table: 'organizations', id: organizationId, action: 'insert', record: { id: organizationId, name: input.company || 'Unknown Organization', domain: normalizedDomain || null, organization_type: 'lead_source', source: input.source, source_id: input.sourceId || null, aliases: [input.company, normalizedDomain].filter(Boolean), service_area: input.location || null, created_at: submittedAt, updated_at: submittedAt } },
     { table: 'contacts', id: contactId, action: 'insert', record: { id: contactId, organization_id: organizationId, full_name: input.fullName || 'Unknown Contact', email: normalizedEmail || null, phone: normalizedPhone || null, source: input.source, source_id: input.sourceId || null, channel: input.channel || 'unknown', aliases: [input.fullName, normalizedEmail, normalizedPhone].filter(Boolean), consent_status: 'unknown', created_at: submittedAt, updated_at: submittedAt } },
-    { table: 'leads', id: leadId, action: 'insert', record: { id: leadId, contact_id: contactId, organization_id: organizationId, source_channel: input.source, lane, title: input.title, body: input.body, raw_payload_json: JSON.stringify(input), status: 'new', created_at: submittedAt, updated_at: submittedAt } },
+    { table: 'leads', id: leadId, action: 'insert', record: { id: leadId, contact_id: contactId, organization_id: organizationId, source_channel: input.source, lane, title: input.title, body: input.body, raw_payload_json: JSON.stringify(campaignAttribution ? { ...input, campaignAttribution } : input), status: 'new', created_at: submittedAt, updated_at: submittedAt } },
     { table: 'opportunities', id: opportunityId, action: 'insert', record: { id: opportunityId, lead_id: leadId, lane, revenue_lane_supported: lane, estimated_value_cents: input.estimatedValueCents || 0, priority, score, blocker: 'Owner review required before external action.', next_action: 'Review, pass, reply draft, quote draft, schedule draft, or prove locally.', status: 'queued_for_review', recommended_follow_up_date: '2026-06-19', created_at: submittedAt, updated_at: submittedAt } },
     { table: 'conversations', id: conversationId, action: 'insert', record: { id: conversationId, lead_id: leadId, contact_id: contactId, channel: input.source, transcript: input.body, summary: input.title, created_at: submittedAt, updated_at: submittedAt } },
     { table: 'reviews', id: reviewId, action: 'insert', record: { id: reviewId, target_table: 'opportunities', target_id: opportunityId, action: 'review', decision: 'queued', persisted_externally: 0, approval_required: 1, created_at: submittedAt } },
