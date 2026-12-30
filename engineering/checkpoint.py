@@ -113,8 +113,8 @@ def verify(root,head):
                     result["gates"][gate]=r["outcome"]
                 except (OSError,ValueError,KeyError,TypeError) as e:
                     result["gates"][gate]="invalid"; result["issues"].append(f"{gate}: {e}")
-            if all(v=="pass" for v in result["gates"].values()):
-                result["decision"]="REVIEWABLE"
+        if all(v=="pass" for v in result["gates"].values()):
+            result["decision"]="REVIEWABLE"
     except (OSError,ValueError,KeyError,TypeError) as e: result["issues"].append(str(e))
     return result
 def main():
