@@ -1,4 +1,5 @@
 import json, tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 import checkpoint as c
 
@@ -84,6 +85,17 @@ class CheckpointTests(unittest.TestCase):
             alias=Path(parent)/"alias"
             alias.symlink_to(self.root,target_is_directory=True)
             self.assertEqual(c.verify(alias,SHA)["decision"],"HOLD")
+    def test_lock_cleanup_error_holds(self):
+        self.complete()
+        original=Path.unlink
+        def fail_lock(path,*args,**kwargs):
+            if path.name==".checkpoint.lock": raise PermissionError("synthetic lock cleanup failure")
+            return original(path,*args,**kwargs)
+        with patch.object(Path,"unlink",fail_lock):
+            result=c.verify(self.root,SHA)
+        self.assertEqual(result["decision"],"HOLD")
+        self.assertTrue(result["issues"])
+        self.assertTrue((self.root/".checkpoint.lock").exists())
     def test_verify_missing_directory_does_not_create_it(self):
         missing=self.root/"not-created"
         self.assertEqual(c.verify(missing,SHA)["decision"],"HOLD")
