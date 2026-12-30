@@ -26,7 +26,7 @@ if (!process.env.RECOVERY_DIR) {
   const stage = process.env.RECOVERY_STAGE;
   if (stage === 'queue') {
     for (let i = 0; i < 20; i++) {
-      const fields = { fullName: 'Recovery Test', company: 'Test', email: 'recovery@example.com', phone: '602-555-0100', siteCity: 'Phoenix', siteZip: '85007', serviceType: 'Smart Hands', requestedDate: '2026-12-12', requestedTime: '09:00', requestedWindow: 'Morning', ticketNumber: `REC-${i}`, message: 'Isolated recovery verification.' };
+      const fields = { fullName: 'Recovery Test', company: 'Test', email: 'recovery@example.com', phone: '602-555-0100', siteCity: 'Phoenix', siteZip: '85007', serviceType: 'Smart Hands', requestedDate: '2026-12-12', requestedTime: '09:00', requestedWindow: 'Morning', ticketNumber: `REC-${i}`, message: 'Isolated recovery verification.', utm_source: 'facebook', utm_medium: 'organic_social', utm_campaign: 'ah-organic-pilot-v1', utm_content: 'ah-organic-pilot-v1-2026-12-24-' + (i % 2 ? '7-3' : '2-3') };
       const form = new FormData();
       for (const [key, value] of Object.entries(fields)) form.set(key, value);
       assert.equal((await queue.queueDispatchSubmission(form)).status, 'saved');
@@ -52,6 +52,11 @@ if (!process.env.RECOVERY_DIR) {
     const completed = rows.filter(r => r.table_name === 'dispatch_submission').map(r => JSON.parse(r.payload));
     assert.equal(completed.length, 20);
     assert.ok(completed.every(r => r.status === 'done'));
+    const hints=completed.map(r=>r.campaign_attribution);
+    assert.ok(hints.every(h=>h?.evidence==='unverified_client_campaign_hint'));
+    assert.equal(hints.filter(h=>h.utm_content.endsWith('7-3')).length,10);
+    assert.equal(hints.filter(h=>h.utm_content.endsWith('2-3')).length,10);
+    assert.equal(rows.filter(r=>r.table_name==='leads').map(r=>JSON.parse(JSON.parse(r.payload).raw_payload_json).campaignAttribution).filter(h=>h?.evidence==='unverified_client_campaign_hint').length,20);
     assert.equal(new Set(completed.map(r => r.dispatch_id)).size, 20);
     assert.equal(rows.filter(r => r.table_name === 'dispatches').length, 20);
     db.close();

@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
 import { confirmsDispatchReceipt, deferDispatchQueueForRateLimit, dispatchQueueChangeEvent, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
 import { trackAnalyticsEvent } from '@/lib/analytics';
+import { readDispatchCampaign, writeDispatchCampaign } from '@/lib/dispatch-campaign-attribution';
 
 type SubmitState = {
   error: string | null;
@@ -154,16 +155,18 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     // Keep the server and the local queue on the same key.
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
+    // FormData carries the validated hint through the real offline/replay queue.
+    writeDispatchCampaign(formData, readDispatchCampaign(new URLSearchParams(window.location.search)));
 
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
-      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { message?: string; deduplicated?: boolean } | null;
       if (!confirmsDispatchReceipt(response, payload, key)) {
         throw new Error(payload?.message || 'The server did not confirm this dispatch.');
       }
-      trackAnalyticsEvent('generate_lead', {
+      if (!payload?.deduplicated) trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
         service_type: String(formData.get('serviceType') ?? 'unspecified')
