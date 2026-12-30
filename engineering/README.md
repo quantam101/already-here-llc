@@ -23,6 +23,8 @@ python3 engineering/checkpoint.py /path/to/private/task verify --head <same-sha>
 
 The evidence is a relative file within the task directory. Every update is
 locked, fsynced and atomically replaced; previous record metadata is retained.
+Verification also acquires the same exclusive lock and refuses an active/stale
+writer or symlinked root; an interrupted update cannot look reviewable.
 A crash during a write can leave a .checkpoint.lock; confirm the writer is dead
 and inspect the checkpoint and its hashes before manually removing the stale
 lock. Do not run multiple writers on a shared/network filesystem. The program
