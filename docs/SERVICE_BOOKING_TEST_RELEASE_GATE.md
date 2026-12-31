@@ -36,3 +36,10 @@ No production release or payment is authorized by this change.
   typecheck passed. External Stripe creation was stubbed and test webhook signed
   synthetically. No actual provider transaction, hosted booking, isolated
   hosted test-mode payment, full build, full CI or independent review here.
+
+Integration checkpoint: the main branch 9bf52a5d2de61ad332767f0bb574879af47e2531
+has been incorporated without modifying its four disjoint engineering evidence
+files. The consolidated candidate is targeted at main as a draft for CI only,
+not authorization to merge. Restore exact production data and test-mode account
+access first; no protected route or provider should be considered verified from
+unit tests alone.
