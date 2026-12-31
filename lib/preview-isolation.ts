@@ -23,6 +23,7 @@ export function hasServiceSandboxCredentials(env:Env=process.env):boolean {
   return env.AH_SERVICE_TEST_PAYMENTS_ENABLED==='1' && /^(?:sk|rk)_test_[A-Za-z0-9_]+$/.test(env.STRIPE_SERVICE_TEST_SECRET_KEY??'');
 }
 const serviceSandboxRoutes=new Set(['/api/enterprise/service-test-checkout','/api/enterprise/service-test-reconcile']);
+const serviceSandboxWebhook='/api/enterprise/service-test-webhook';
 
 const previewDataRoutes = new Set([
   '/api/dispatch',
@@ -38,6 +39,10 @@ export function previewAccess(path: string, method: string, query: URLSearchPara
   const normalized=path.toLowerCase().replace(/\/+$/, '') || '/';
   const read = method === 'GET' || method === 'HEAD';
   if (normalized === '/api' || normalized.startsWith('/api/')) {
+    if(normalized===serviceSandboxWebhook){
+      if(method!=='POST'||!hasServiceSandboxCredentials(env)||!/^whsec_\S+$/.test(env.STRIPE_SERVICE_TEST_WEBHOOK_SECRET??''))return 'blocked';
+      return hasIsolatedPreviewStore(env)?'allow':'store_unavailable';
+    }
     if(serviceSandboxRoutes.has(normalized)){
       if(method!=='POST'||!hasServiceSandboxCredentials(env))return 'blocked';
       return hasIsolatedPreviewStore(env)?'allow':'store_unavailable';

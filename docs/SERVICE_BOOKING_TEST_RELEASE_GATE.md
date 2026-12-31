@@ -24,8 +24,10 @@ No production release or payment is authorized by this change.
   records. No production revenue_events or real paid state.
 - Only the two exact operator POST routes for test checkout and test event
   reconciliation are allowed in preview with the dedicated test key and
-  isolated store configured. General checkout, external dispatch, and webhook
-  delivery remain blocked. API event reconciliation is not proof of actual
+  isolated store configured. A separate exact sandbox webhook POST requires
+  a dedicated Stripe webhook signing secret and verified signature, test event,
+  exact booking and amount. General checkout, general webhook and external
+  dispatch remain blocked. API event reconciliation is not proof of actual
   webhook delivery. Keep the candidate draft until hosted browser intake,
   protected booking, real Stripe sandbox checkout and event reconciliation,
   independently reviewed production data and release gates are verified.

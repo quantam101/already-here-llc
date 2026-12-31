@@ -42,6 +42,13 @@ try {
  } finally {for(const [k,v] of Object.entries(savedPreview)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  assert.equal(previewAccess('/api/stripe/checkout','POST',new URLSearchParams(),preview),'blocked');
  assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),preview),'blocked');
+ const signedPreview={...preview,STRIPE_SERVICE_TEST_WEBHOOK_SECRET:'whsec_fixture'};
+ assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),signedPreview),'allow');
+ assert.equal(previewAccess('/api/enterprise/service-test-webhook','GET',new URLSearchParams(),signedPreview),'blocked');
+ assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),{...signedPreview,STRIPE_SERVICE_TEST_SECRET_KEY:'sk_live_bad'}),'blocked');
+ assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),{...signedPreview,CANONICAL_REDIS_PREFIX:'production'}),'store_unavailable');
+ assert.equal(previewAccess('/api/stripe/webhook','POST',new URLSearchParams(),signedPreview),'blocked');
+
  assert.equal((await reconcile(new Request('http://localhost/api/enterprise/service-test-reconcile',{method:'POST',body:'{}',headers:{'content-type':'application/json'}}))).status,403);
 
  const key='PAYMENTTEST'+'A'.repeat(15),form=new FormData();
@@ -74,6 +81,7 @@ try {
  assert.equal((await event('wrong_session',{...session,id:'cs_test_wrong'})).status,409);
  assert.equal((await event('wrong_amount',{...session,amount_total:1})).status,409);
  assert.equal((await event('wrong_booking',{...session,metadata:{...session.metadata,service_booking_id:'service_booking_0000000000000000'}})).status,409);
+ assert.equal((await event('unrelated_sandbox',{...session,metadata:{}})).status,200);
  assert.equal((await event('unpaid',{...session,payment_status:'unpaid'})).status,200);
  assert.equal((await store.queryTable('service_test_payments',50)).length,0);
  const paid=await event('paid',session);assert.equal(paid.status,200,await paid.clone().text());const result=await paid.json();
