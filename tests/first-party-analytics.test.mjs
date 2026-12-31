@@ -24,6 +24,9 @@ try{
  const {POST}=await import('../app/api/analytics/events/route.ts');
  const {getCanonicalStore,resetCanonicalStore}=await import('../lib/canonical-store.ts');
  const req=(b,headers={origin:'http://localhost','content-type':'application/json'})=>new Request('http://localhost/api/analytics/events',{method:'POST',headers,body:typeof b==='string'?b:JSON.stringify(b)});
+ process.env.NODE_ENV='production';delete process.env.AH_FIRST_PARTY_ANALYTICS_ENABLED;
+ const disabled=await POST(req(base));assert.equal(disabled.status,403);assert.equal((await disabled.json()).error,'production_analytics_disabled');
+ process.env.NODE_ENV='test';
  assert.equal((await POST(req(base,{origin:'https://foreign.example','content-type':'application/json'}))).status,403);
  assert.equal((await POST(req({...base,page:'/content/learning/'}))).status,400);
  assert.equal((await POST(req({...base,email:'private@example.invalid'}))).status,400);

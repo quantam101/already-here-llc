@@ -3,10 +3,10 @@ import {usePathname,useSearchParams} from 'next/navigation';
 import {useEffect,useRef,useState} from 'react';
 import {analyticsBusinessPath,readAnalyticsCampaign} from '@/lib/first-party-analytics';
 import {analyticsConsentChange,flushAnalyticsQueue,getAnalyticsConsent,recordFirstPartyAnalytics,setAnalyticsConsent,type AnalyticsConsent} from '@/lib/analytics-client';
-export function TrafficTracker(){
+export function TrafficTracker({enabled}:{enabled:boolean}){
  const pathname=usePathname(),query=useSearchParams(),last=useRef(''),[choice,setChoice]=useState<AnalyticsConsent>('unset'),[ready,setReady]=useState(false),[preferences,setPreferences]=useState(false);
  const path=pathname??'',queryString=query?.toString()??'';
- const allowed=analyticsBusinessPath(path);
+ const allowed=enabled&&analyticsBusinessPath(path);
  useEffect(()=>{const sync=()=>{const c=getAnalyticsConsent();setChoice(c);if(c!=='allow')last.current='';setReady(true);};sync();window.addEventListener(analyticsConsentChange,sync);window.addEventListener('storage',sync);return()=>{window.removeEventListener(analyticsConsentChange,sync);window.removeEventListener('storage',sync);};},[]);
  useEffect(()=>{
   if(!ready||!allowed||choice!=='allow'){last.current='';return;}

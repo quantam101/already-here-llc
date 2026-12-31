@@ -8,13 +8,13 @@ export default function CanonicalAnalyticsReport(){
   const [report,setReport]=useState<Report|null>(null);
   const [error,setError]=useState('');
   const [refresh,setRefresh]=useState(0);
-  useEffect(()=>{const controller=new AbortController();setError('');setReport(null);
+  useEffect(()=>{const controller=new AbortController();
     fetch('/api/enterprise/analytics',{method:'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(async response=>{const data=await response.json();if(!response.ok||!data.ok)throw new Error('Analytics unavailable. Verify the authenticated durable source.');if(!controller.signal.aborted)setReport(data.report);}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Analytics unavailable');});return ()=>controller.abort();
   },[refresh]);
   return <main className="container-shell py-10" aria-label="Canonical analytics evidence">
     <h1 className="section-title">Conversion and revenue evidence</h1>
     <p className="mt-3 text-slate-700">Read-only aggregate report. Unobserved and unreconciled values remain unknown. This is not a full campaign or cash ledger.</p>
-    <button className="mt-4 rounded border px-4 py-2" onClick={()=>setRefresh(n=>n+1)}>Refresh evidence</button>
+    <button className="mt-4 rounded border px-4 py-2" onClick={()=>{setError('');setReport(null);setRefresh(n=>n+1);}}>Refresh evidence</button>
     {error?<p role="alert" className="mt-6 rounded border border-red-300 p-4">{error}</p>:!report?<p role="status" className="mt-6">Reading bounded canonical evidence…</p>:<>
       <section className="mt-6 card p-4" aria-label="Report limitations">
         <h2 className="text-lg font-semibold">Incomplete evidence — do not scale campaigns yet</h2>

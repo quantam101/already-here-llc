@@ -82,7 +82,7 @@ assert.equal((await buildCanonicalAnalytics({},'production')).funnel.bookings.ob
 const fullRows=Array.from({length:10001},(_,i)=>({id:'row_'+i}));
 const capped=await readBoundedCanonicalTable({queryTablePage:async(t,o,l)=>fullRows.slice(o,o+l)},'test',500);
 assert.equal(capped.coverage.status,'bounded');assert.equal(capped.coverage.distinctRows,500);
-const duplicate=await readBoundedCanonicalTable({queryTablePage:async(t,o,l)=>o===0?[{id:'same'},{id:'same'}]:[]},'test',2);
+const duplicate=await readBoundedCanonicalTable({queryTablePage:async(t,o)=>o===0?[{id:'same'},{id:'same'}]:[]},'test',2);
 assert.equal(duplicate.coverage.status,'unstable');assert.equal(duplicate.coverage.distinctRows,1);
 const dashboard=await buildDashboardMetrics(reader);
 assert.equal(dashboard.counts.leads,1);assert.equal(dashboard.totalRevenueCents,null);assert.equal(dashboard.totalRevenueUsd,null);

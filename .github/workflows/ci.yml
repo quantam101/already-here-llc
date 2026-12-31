@@ -60,6 +60,9 @@ jobs:
           redis-server --version
           redis-cli --version
 
+      - name: Mandatory actual Redis transition smoke test
+        run: node --experimental-strip-types --import ./tests/register-next-alias.mjs tests/canonical-guarded-redis.test.mjs
+
       - name: ProfitEngine content quality tests
         run: node --test profitengine/tests/quality-gate.test.js
 

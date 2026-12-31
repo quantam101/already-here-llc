@@ -24,7 +24,7 @@ if(spawnSync('redis-server',['--version']).status!==0||spawnSync('redis-cli',['-
  const client=()=>({
    hgetall:async key=>parseRecord(key),hgetallMany:async keys=>keys.map(parseRecord),
    zrangeRev:async (k,start,stop)=>command('ZREVRANGE',k,start,stop).split('\n').filter(Boolean),
-   write:async entry=>{throw Error('Test must perform mutations via atomic guard or explicit competing Redis writer');},
+   write:async()=>{throw Error('Test must perform mutations via atomic guard or explicit competing Redis writer');},
    eval:async (script,keys,args)=>{const r=command('EVAL',script,keys.length,...keys,...args);return /^-?\d+$/.test(r)?Number(r):r;}
  });
  try{

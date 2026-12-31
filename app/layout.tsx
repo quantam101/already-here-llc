@@ -6,6 +6,7 @@ import { HomeAiAgentAwareness } from '@/components/HomeAiAgentAwareness';
 import { TrafficTracker } from '@/components/TrafficTracker';
 import { FloatingRevenueCtas } from '@/components/FloatingRevenueCtas';
 import { Suspense } from 'react';
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 import { siteConfig } from '@/lib/site';
 
 export const viewport: Viewport = {
@@ -156,7 +157,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: JSON.stringify(localBusinessSchema) }}
         />
-        <Suspense fallback={null}><TrafficTracker /></Suspense>
+        <Suspense fallback={null}><TrafficTracker enabled={isPreviewIsolation() || process.env.AH_FIRST_PARTY_ANALYTICS_ENABLED==='1'} /></Suspense>
         <Header />
         <main>{children}</main>
         <HomeAiAgentAwareness />
