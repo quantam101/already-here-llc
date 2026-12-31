@@ -39,6 +39,8 @@ export function previewAccess(path: string, method: string, query: URLSearchPara
   const normalized=path.toLowerCase().replace(/\/+$/, '') || '/';
   const read = method === 'GET' || method === 'HEAD';
   if (normalized === '/api' || normalized.startsWith('/api/')) {
+    if(normalized==='/api/analytics/events')return method==='POST'?(hasIsolatedPreviewStore(env)?'allow':'store_unavailable'):'blocked';
+    if(normalized==='/api/enterprise/analytics')return read?(hasIsolatedPreviewStore(env)?'allow':'store_unavailable'):'blocked';
     if(normalized===serviceSandboxWebhook){
       if(method!=='POST'||!hasServiceSandboxCredentials(env)||!/^whsec_\S+$/.test(env.STRIPE_SERVICE_TEST_WEBHOOK_SECRET??''))return 'blocked';
       return hasIsolatedPreviewStore(env)?'allow':'store_unavailable';
@@ -57,5 +59,5 @@ export function previewAccess(path: string, method: string, query: URLSearchPara
   }
   // Never permit unreviewed server actions in this preview.
   if (!read) return 'blocked';
-  return ['/command-center/approvals','/command-center/service-bookings'].includes(normalized) && !hasIsolatedPreviewStore(env) ? 'store_unavailable' : 'allow';
+  return ['/command-center/approvals','/command-center/service-bookings','/command-center/analytics'].includes(normalized) && !hasIsolatedPreviewStore(env) ? 'store_unavailable' : 'allow';
 }

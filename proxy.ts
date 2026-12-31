@@ -43,7 +43,7 @@ export function proxy(request: NextRequest) {
   const access = previewAccess(request.nextUrl.pathname, request.method, request.nextUrl.searchParams);
   if (access !== 'allow') return applySecurityHeaders(markPrivate(NextResponse.json({ok:false,error:access==='blocked'?'External or unreviewed action disabled in isolated preview':'Isolated preview store unavailable'}, {status:access==='blocked'?403:503})));
   const decision = decideRoute(request.nextUrl.pathname);
-  if (isPreviewIsolation() && decision.kind==='protected' && !['/command-center/approvals','/command-center/service-bookings'].includes(request.nextUrl.pathname.toLowerCase().replace(/\/+$/, ''))) {
+  if (isPreviewIsolation() && decision.kind==='protected' && !['/command-center/approvals','/command-center/service-bookings','/command-center/analytics'].includes(request.nextUrl.pathname.toLowerCase().replace(/\/+$/, ''))) {
     return applySecurityHeaders(markPrivate(new NextResponse('Unreviewed operator route disabled in isolated preview', {status:403})));
   }
 

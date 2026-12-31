@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 const dir=mkdtempSync(join(tmpdir(),'booking-candidate-'));
 process.env.NODE_ENV='test';
 process.env.CANONICAL_STORE_TYPE='sqlite';process.env.CANONICAL_SQLITE_PATH=join(dir,'test.db');
@@ -55,28 +56,57 @@ try {
  const interrupted='BOOKINGTEST'+'E'.repeat(15);
  await submit(interrupted,'Smart Hands');
  const before=await s.getRecord('dispatch_submission',interrupted);
- const original=s.executeWrites.bind(s);
- s.executeWrites=async writes=>writes.some(w=>w.table==='service_bookings'&&w.record.status==='done')?{ok:false,insertedIds:[],failed:[{error:'injected final failure'}]}:original(writes);
+ const original=s.guardedWrites.bind(s);
+ s.guardedWrites=async (conditions,writes)=>writes.some(w=>w.table==='service_bookings'&&w.record.status==='done')?false:original(conditions,writes);
  assert.equal((await invoke({...accepted,submissionKey:interrupted})).status,503);
  const interruptedDispatch=await s.getRecord('dispatches',before.canonical_dispatch_id);
  assert.equal(interruptedDispatch.dispatch_status,'queued_for_review');
  assert.equal((await s.getRecord('jobs',interruptedDispatch.job_id)).status,'booking_pending_confirmation');
- s.executeWrites=original;
+ s.guardedWrites=original;
  assert.equal((await invoke({...accepted,submissionKey:interrupted})).status,503);
  // Failure after authoritative confirmation: deterministic projections are safely repaired on identical retry.
  const projection='BOOKINGTEST'+'F'.repeat(15);
  await submit(projection,'Smart Hands');
  const projectionReceipt=await s.getRecord('dispatch_submission',projection);
- s.executeWrites=async writes=>writes.some(w=>w.table==='dispatches'&&w.record.dispatch_status==='booked')?{ok:false,insertedIds:[],failed:[{error:'injected projection failure'}]}:original(writes);
+ s.guardedWrites=async (conditions,writes)=>writes.some(w=>w.table==='dispatches'&&w.record.dispatch_status==='booked')?false:original(conditions,writes);
  assert.equal((await invoke({...accepted,submissionKey:projection})).status,503);
  assert.equal((await s.getRecord('dispatches',projectionReceipt.canonical_dispatch_id)).dispatch_status,'queued_for_review');
- s.executeWrites=original;
+ s.guardedWrites=original;
  const repair=await invoke({...accepted,submissionKey:projection});assert.equal(repair.status,200);assert.equal((await repair.json()).duplicate,true);
  assert.equal((await s.getRecord('dispatches',projectionReceipt.canonical_dispatch_id)).dispatch_status,'booked');
+ // Deterministic two-connection race: a worker advances dispatch after
+ // the booking reads its prior state but before its guarded transition.
+ const race='BOOKINGTEST'+'G'.repeat(15);
+ await submit(race,'Smart Hands');
+ const raceReceipt=await s.getRecord('dispatch_submission',race);
+ const other=new DatabaseSync(join(dir,'test.db'));
+ let advanced=false;
+ try {
+  s.guardedWrites=async (conditions,writes)=>{
+   if(!advanced&&writes.some(w=>w.table==='dispatches'&&w.record.dispatch_status==='booked')){
+    const row=other.prepare("SELECT payload FROM canonical_records WHERE table_name='dispatches' AND id=?").get(raceReceipt.canonical_dispatch_id);
+    const dispatch=JSON.parse(row.payload);dispatch.dispatch_status='dispatched';dispatch.updated_at='2026-12-31T05:00:00.000Z';
+    other.prepare("UPDATE canonical_records SET payload=?,updated_at=? WHERE id=?").run(JSON.stringify(dispatch),dispatch.updated_at,raceReceipt.canonical_dispatch_id);
+    advanced=true;
+   }
+   return original(conditions,writes);
+  };
+  assert.equal((await invoke({...accepted,submissionKey:race})).status,503);
+  assert.equal(advanced,true);
+  const currentDispatch=await s.getRecord('dispatches',raceReceipt.canonical_dispatch_id);
+  assert.equal(currentDispatch.dispatch_status,'dispatched');
+  // The multi-row transaction does not project job/opportunity partially.
+  assert.equal((await s.getRecord('jobs',currentDispatch.job_id)).status,'booking_pending_confirmation');
+  assert.equal((await s.getRecord('opportunities',raceReceipt.opportunity_id)).status,'queued_for_review');
+ } finally{other.close();s.guardedWrites=original;}
+ assert.equal((await invoke({...accepted,submissionKey:race})).status,503);
+ const {recordAcceptedBooking}=await import('../lib/service-booking.ts');
+ await assert.rejects(recordAcceptedBooking({getRecord(){throw Error('must not read/write unsupported adapter');}},accepted,'qa',{preview:false,localProof:false}),/Atomic booking transitions unavailable/);
+
  resetCanonicalStore();
  assert.equal((await getCanonicalStore().getRecord('service_bookings',booked.bookingId)).status,'done');
  assert.equal(previewAccess('/api/enterprise/service-bookings','POST',new URLSearchParams(),{VERCEL_ENV:'preview'}),'store_unavailable');
  assert.equal(previewAccess('/api/stripe/checkout','POST',new URLSearchParams(),{VERCEL_ENV:'preview'}),'blocked');
  assert.equal(external,0);
- console.log('PASS: actual protected booking handler persisted linked quote/job/receipt/dispatch, invalid and unauthorized cases rejected, same-key repeat idempotent, concurrent conflict blocked, partial-write containment, projection recovery, durable restart, no external or payment actions');
+ console.log('PASS: actual protected booking handler persisted linked quote/job/receipt/dispatch, invalid and unauthorized cases rejected, same-key repeat idempotent, concurrent conflict blocked, partial-write containment, atomic projection recovery and concurrent progression fencing, durable restart, no external or payment actions');
 }finally{rmSync(dir,{recursive:true,force:true});}

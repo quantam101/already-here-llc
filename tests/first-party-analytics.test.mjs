@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {ANALYTICS_PLACEMENTS,analyticsBusinessPath,readAnalyticsCampaign,parseAnalyticsInput} from '../lib/first-party-analytics.ts';
+const dir=mkdtempSync(join(tmpdir(),'analytics-qa-'));
+Object.assign(process.env,{NODE_ENV:'test',CANONICAL_STORE_TYPE:'sqlite',CANONICAL_SQLITE_PATH:join(dir,'data.db')});
+for(const k of ['UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN','OCI_CANONICAL_URL','OCI_CANONICAL_API_KEY','VERCEL','VERCEL_ENV','AH_PREVIEW_ISOLATION'])delete process.env[k];
+const q=p=>new URLSearchParams({utm_source:p.source,utm_medium:'organic_social',utm_campaign:p.campaign,utm_content:p.content});
+for(const p of ANALYTICS_PLACEMENTS){assert.equal(Boolean(readAnalyticsCampaign(q(p),p.path)),p.status==='published');}
+assert.equal(ANALYTICS_PLACEMENTS.filter(p=>p.status==='published').length,5);
+assert.equal(analyticsBusinessPath('/content/learning/'),false);
+assert.equal(analyticsBusinessPath('/command-center/analytics'),false);
+assert.equal(analyticsBusinessPath('/thank-you'),false);
+const ft=ANALYTICS_PLACEMENTS.find(p=>p.content==='FT02');assert.equal(readAnalyticsCampaign(q(ft),'/dispatch'),undefined);
+const dupe=q(ft);dupe.append('utm_source','facebook');assert.equal(readAnalyticsCampaign(dupe),undefined);
+const base={event_id:randomUUID(),session_id:randomUUID(),kind:'page_view',page:'/',device:'mobile',observed_at:new Date().toISOString(),dispatch_key_digest:null,campaign_attribution:readAnalyticsCampaign(q(ft),'/')};
+assert.ok(parseAnalyticsInput(base));assert.equal(parseAnalyticsInput({...base,email:'private@example.invalid'}),null);assert.equal(parseAnalyticsInput({...base,page:'/content/learning/'}),null);
+assert.equal(parseAnalyticsInput({...base,page:'/dispatch?email=private@example.invalid'}),null);
+assert.equal(parseAnalyticsInput({...base,device:'raw useragent'}),null);
+assert.equal(parseAnalyticsInput({...base,kind:'form_confirmed',page:'/dispatch'}),null);
+try{
+ const {POST}=await import('../app/api/analytics/events/route.ts');
+ const {getCanonicalStore,resetCanonicalStore}=await import('../lib/canonical-store.ts');
+ const req=(b,headers={origin:'http://localhost','content-type':'application/json'})=>new Request('http://localhost/api/analytics/events',{method:'POST',headers,body:typeof b==='string'?b:JSON.stringify(b)});
+ assert.equal((await POST(req(base,{origin:'https://foreign.example','content-type':'application/json'}))).status,403);
+ assert.equal((await POST(req({...base,page:'/content/learning/'}))).status,400);
+ assert.equal((await POST(req({...base,email:'private@example.invalid'}))).status,400);
+ assert.equal((await POST(req('x'.repeat(2049)))).status,413);
+ const first=await POST(req(base));assert.equal(first.status,200,await first.clone().text());assert.equal((await first.json()).duplicate,false);
+ const replay=await POST(req(base));assert.equal(replay.status,200);assert.equal((await replay.json()).duplicate,true);
+ assert.equal((await POST(req({...base,device:'desktop'}))).status,409);
+ const key='QA333ANALYTICSKEY20261230A123';
+ const item={...base,event_id:randomUUID(),kind:'form_submit',page:'/dispatch',dispatch_key_digest:createHash('sha256').update(key).digest('hex')};
+ assert.equal((await POST(req(item))).status,200);
+ const confirmation={...item,event_id:randomUUID(),kind:'form_confirmed'};assert.equal((await POST(req(confirmation))).status,200);
+ resetCanonicalStore();const store=getCanonicalStore();const rows=await store.queryTable('analytics_events',100);
+ assert.equal(rows.length,3);assert.ok(rows.every(r=>r.mode==='test'&&r.status==='done'&&r.source==='first_party_client_telemetry_unverified'));
+ assert.ok(!JSON.stringify(rows).includes(key));
+ assert.equal((await store.queryTable('revenue_events',20)).length,0);
+ resetCanonicalStore();
+ console.log('PASS: exact publishing registry, opt-in payload schema, privacy, cross-site denial, size bound, no duplicate, conflict, durable replay, test exclusion');
+}finally{rmSync(dir,{recursive:true,force:true});}

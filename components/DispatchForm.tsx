@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
 import { confirmsDispatchReceipt, deferDispatchQueueForRateLimit, dispatchQueueChangeEvent, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
-import { trackAnalyticsEvent } from '@/lib/analytics';
+import { recordFirstPartyAnalytics } from '@/lib/analytics-client';
 import { readDispatchCampaign, writeDispatchCampaign } from '@/lib/dispatch-campaign-attribution';
 
 type SubmitState = {
@@ -24,6 +24,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   const [initialUrgent] = useState(urgent);
   const priorUrgent = useRef(urgent);
   const touched = useRef(new Set<string>());
+  const analyticsStarted=useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -127,6 +128,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     for (const field of requiredFields) {
       const value = formData.get(field);
       if (typeof value !== 'string' || value.trim().length === 0) {
+        void recordFirstPartyAnalytics('form_invalid');
         setState({ error: 'Complete all required dispatch fields before submitting.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
@@ -134,27 +136,32 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
 
     const email = formData.get('email');
     if (typeof email === 'string' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      void recordFirstPartyAnalytics('form_invalid');
       setState({ error: 'Use a valid business email address.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
       return;
     }
 
     const selection = String(formData.get('serviceType') ?? '');
     if (!dispatchTypes.some(type => type === selection)) {
+      void recordFirstPartyAnalytics('form_invalid');
       setState({ error: 'Choose a listed service type or Not sure.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
       return;
     }
     const attachment = formData.get('attachment');
     if (attachment instanceof File && attachment.size > 0) {
       if (selection === 'Not sure — route for me' || selection === 'Procurement / government contracting support') {
-        setState({ error: 'Submit text for review without the attachment. Keep your original file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Submit text for review without the attachment. Keep your original file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
       if (!acceptedFileTypes.includes(attachment.type)) {
-        setState({ error: 'Attachment must be a PDF, JPG, or PNG file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Attachment must be a PDF, JPG, or PNG file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
       if (attachment.size > maxFileSize) {
-        setState({ error: 'Attachment must be 10 MB or smaller.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Attachment must be 10 MB or smaller.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
     }
@@ -164,6 +171,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     // Keep the server and the local queue on the same key.
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
+    void recordFirstPartyAnalytics('form_submit',key);
     // FormData carries the validated hint through the real offline/replay queue.
     writeDispatchCampaign(formData, readDispatchCampaign(new URLSearchParams(window.location.search)));
 
@@ -174,6 +182,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
       const payload = (await response.json().catch(() => null)) as { message?: string; dispatchId?: string; deduplicated?: boolean; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
       if (response.status === 400 || payload?.code === 'submission_key_conflict') {
+        void recordFirstPartyAnalytics('form_invalid');
         setState({ error: payload?.message || 'Please check your service request.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
@@ -181,18 +190,16 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
         serverMessage = payload?.message || 'The server did not confirm this dispatch.';
         throw new Error(serverMessage);
       }
-      if (!payload?.previewOnly && !payload?.deduplicated) trackAnalyticsEvent('generate_lead', {
-        form_name: 'dispatch_intake',
-        lead_source: 'website',
-        service_type: String(formData.get('serviceType') ?? 'unspecified')
-      });
+      void recordFirstPartyAnalytics('form_confirmed',key);
       form.reset();
+      analyticsStarted.current=false;
       intentKey.current = null;
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
       router.push(payload?.previewOnly ? '/thank-you?intake=preview&receipt='+encodeURIComponent(payload.dispatchId??'') : payload?.reviewRequired ? '/thank-you?intake=review' : '/thank-you');
     } catch (error) {
       const result = await queueDispatchSubmission(formData);
       const queued = result.status === 'saved' ? result.record : null;
+      if(queued) void recordFirstPartyAnalytics('form_queued',key);
       const queueDepth = getDispatchQueueDepth();
       setQueueStats(getDispatchQueueStats());
       const failureReason = serverMessage
@@ -232,7 +239,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   }
 
   return (
-    <form ref={formRef} id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={(event) => { intentKey.current = null; if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) touched.current.add(event.target.name); }} encType="multipart/form-data" noValidate>
+    <form ref={formRef} id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={(event) => { if(!analyticsStarted.current){analyticsStarted.current=true;void recordFirstPartyAnalytics('form_start');} intentKey.current = null; if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) touched.current.add(event.target.name); }} encType="multipart/form-data" noValidate>
       {urgent ? <p className="mb-4 rounded-2xl border border-action/30 bg-white px-4 py-3 text-sm text-navy">Same-day onsite request: $175/hr, $350 minimum, subject to availability and written confirmation. Edit timing below.</p> : null}
       <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
       <p className="mb-4 text-sm font-semibold text-navy">Contact and service details <span className="text-slate-500">(required fields marked *)</span></p>

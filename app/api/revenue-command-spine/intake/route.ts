@@ -161,7 +161,8 @@ export async function POST(request: Request) {
     }
     prior=await store.getRecord(claimTable,claimId);
     if(prior && prior.promotion_fingerprint!==fingerprint) return conflict();
-    if(prior && typeof prior.submitted_at==='string') input={...input,submittedAt:prior.submitted_at};
+    if(prior && (typeof prior.submitted_at!=='string'||!Number.isFinite(Date.parse(prior.submitted_at))))return conflict();
+    if(prior)input={...input,submittedAt:String(prior.submitted_at)};
     claim=await store.claimEvent(claimTable,claimId,{promotion_fingerprint:fingerprint,submitted_at:input.submittedAt,source:'api_revenue_command_intake'},{leaseMs:5*60_000});
     if(claim==='in_progress') {
       const current=await store.getRecord(claimTable,claimId);
@@ -183,6 +184,15 @@ export async function POST(request: Request) {
         reviewRequired:proof.routingStatus==='needs_service_review'||proof.lane!=='Dispatch',followUpStatus:prior.follow_up_status,deduplicated:true},
         {headers:{'Cache-Control':'private, no-store'}});
     }
+    // Confirm the claim's durable first-submitted timestamp before any graph
+    // writes. A legacy interrupted claim with missing time must be reconciled.
+    const claimed=await store.getRecord(claimTable,claimId);
+    if(claimed?.status!=='processing'||claimed.promotion_fingerprint!==fingerprint||
+      typeof claimed.submitted_at!=='string'||!Number.isFinite(Date.parse(claimed.submitted_at)))return unavailable();
+    input={...input,submittedAt:claimed.submitted_at};
+    // A lease may have been reclaimed after our initial read. Preserve any
+    // existing graph fields on every resumed attempt, including that race.
+    if(!prior&&Number(claimed.attempts)>1)prior=claimed;
   } catch { return unavailable(); }
 
   // Keep the original time and IDs stable across lease reclamation. The route

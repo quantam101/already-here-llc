@@ -2,7 +2,7 @@
 // external calendar booking, technician dispatch or payment call.
 import { createHash } from 'node:crypto';
 import { canonicalId } from './canonical-ids';
-import type { CanonicalStore, DatabaseReadyWrite } from './canonical-store';
+import type { CanonicalStore, CanonicalCondition, DatabaseReadyWrite } from './canonical-store';
 
 export interface AcceptedServiceBookingInput {
   submissionKey: string;
@@ -40,8 +40,24 @@ export function validateAcceptedBooking(value: unknown): AcceptedServiceBookingI
 }
 
 const fingerprintOf=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+function condition(table:string,id:string,row:Record<string,unknown>|undefined,keys:string[]=[]):CanonicalCondition{
+  if(!row)return {table,id,exists:false};
+  const fields:NonNullable<CanonicalCondition['fields']>={};const absentFields:string[]=[];
+  for(const key of keys){
+    if(!Object.hasOwn(row,key)){absentFields.push(key);continue;}
+    const value=row[key];
+    if(value!==null&&typeof value!=='string'&&typeof value!=='boolean'&&!(typeof value==='number'&&Number.isFinite(value)))
+      throw new BookingUnavailable('Unexpected state field requires reconciliation');
+    fields[key]=value as string|number|boolean|null;
+  }
+  return {table,id,exists:true,fields,absentFields};
+}
+
 
 export async function recordAcceptedBooking(store:CanonicalStore,input:AcceptedServiceBookingInput,actor:string,options:{preview:boolean;localProof:boolean}) {
+  // Fail before any claim/write if this adapter cannot apply atomic conditions.
+  if(!store.guardedWrites)throw new BookingUnavailable('Atomic booking transitions unavailable on this storage adapter');
+  const guarded=store.guardedWrites.bind(store);
   const receipt=await store.getRecord('dispatch_submission',input.submissionKey);
   const receiptId='AH-'+input.submissionKey;
   const allowedDeliveries=options.preview?['preview_canonical_only']:options.localProof?['local_proof_only']:['resend','formspree'];
@@ -61,11 +77,15 @@ export async function recordAcceptedBooking(store:CanonicalStore,input:AcceptedS
   const quoteId=canonicalId('service_quote',bookingId);
   const auditId=canonicalId('booking_audit',bookingId);
   const fingerprint=fingerprintOf({input,receiptId,oppId,leadId,dispatchId,jobId,mode:options.preview?'preview':options.localProof?'local_proof':'live'});
-  // Cross-record writes are not guaranteed atomic by existing store adapters.
-  // Keep the derived job pending and do not project booked state before the
-  // authoritative booking confirmation. Same-payload replay may repair only
-  // the deterministic projections after that confirmation, never create a
-  // second or altered booking or regress a progressed work order.
+  const receiptGuard=condition('dispatch_submission',input.submissionKey,receipt,['status','promotion_fingerprint','dispatch_id','delivery','provider_confirmed','provider_receipt','lead_id','opportunity_id','canonical_dispatch_id','updated_at']);
+  const leadGuard=condition('leads',leadId,lead,['routing_status','updated_at']);
+  const opportunityGuard=(row:Record<string,unknown>)=>condition('opportunities',oppId,row,['status','booking_id','job_id','lead_id','lane','routing_status','updated_at']);
+  const dispatchGuard=(row:Record<string,unknown>)=>condition('dispatches',dispatchId,row,['dispatch_status','booking_id','job_id','scheduled_start','updated_at']);
+  const jobGuard=(row:Record<string,unknown>)=>condition('jobs',jobId,row,['status','booking_id','opportunity_id','lead_id','amount_cents','currency','quote_id','dispatch_id','scheduled_start','updated_at']);
+  const quoteGuard=(row:Record<string,unknown>)=>condition('service_quotes',quoteId,row,['booking_id','opportunity_id','accepted_amount_cents','currency','quote_reference','acceptance_reference','evidence_status','accepted_scope','status','updated_at']);
+  const bookingGuard=(row:Record<string,unknown>)=>condition('service_bookings',bookingId,row,['status','promotion_fingerprint','job_id','quote_id','lead_id','dispatch_id','opportunity_id','receipt_id','accepted_amount_cents','currency','evidence_status','booking_status','payment_status','updated_at']);
+  // Keep derived jobs pending until authority is confirmed. Each phase fences
+  // against current state atomically, never read-then-unconditional upsert.
   async function finishConfirmedProjection(booking:Record<string,unknown>,duplicate:boolean) {
     const [job,quote,currentDispatch,currentOpp]=await Promise.all([
       store.getRecord('jobs',jobId),store.getRecord('service_quotes',quoteId),
@@ -84,7 +104,8 @@ export async function recordAcceptedBooking(store:CanonicalStore,input:AcceptedS
     if(currentOpp.status==='queued_for_review' && (!currentOpp.booking_id||currentOpp.booking_id===bookingId))
       projections.push({table:'opportunities',id:oppId,action:'upsert',record:{booking_id:bookingId,job_id:jobId,status:'booked'}});
     else if(currentOpp.status!=='booked'||currentOpp.booking_id!==bookingId)throw new BookingUnavailable('Opportunity state requires reconciliation');
-    if(projections.length && !(await store.executeWrites(projections)).ok)throw new BookingUnavailable('Confirmed booking projections incomplete; retry identical request only');
+    if(!(await guarded([receiptGuard,leadGuard,bookingGuard(booking),jobGuard(job),quoteGuard(quote),dispatchGuard(currentDispatch),opportunityGuard(currentOpp)],projections)))
+      throw new BookingUnavailable('Booking changed concurrently; inspect current state before retrying identical request');
     const [j,d,o]=await Promise.all([store.getRecord('jobs',jobId),store.getRecord('dispatches',dispatchId),store.getRecord('opportunities',oppId)]);
     if(j?.status!=='booked'||j.booking_id!==bookingId||d?.dispatch_status!=='booked'||d.booking_id!==bookingId||o?.status!=='booked'||o.booking_id!==bookingId)
       throw new BookingUnavailable('Booking projections unconfirmed');
@@ -97,25 +118,28 @@ export async function recordAcceptedBooking(store:CanonicalStore,input:AcceptedS
     throw new BookingUnavailable('Previous booking attempt unresolved; no automatic retry');
   }
   const existingJob=await store.getRecord('jobs',jobId);
-  if(existingJob || opp.status!=='queued_for_review' || dispatch.dispatch_status!=='queued_for_review')
+  if(existingJob || opp.status!=='queued_for_review' || dispatch.dispatch_status!=='queued_for_review' || opp.booking_id || dispatch.booking_id)
     throw new BookingConflict('Existing job or dispatch state requires operator reconciliation');
   if(Date.parse(input.scheduledStart)<Date.now()) throw new BookingConflict('Scheduled start is in the past');
   const claim=await store.claimEvent('service_bookings',bookingId,{source:'operator_service_booking',promotion_fingerprint:fingerprint},{leaseMs:Number.MAX_SAFE_INTEGER});
   if(claim!=='claimed') throw new BookingUnavailable('Booking processing or reconciliation required');
+  const claimed=await store.getRecord('service_bookings',bookingId);
+  if(claimed?.status!=='processing'||claimed.promotion_fingerprint!==fingerprint)throw new BookingUnavailable('Booking claim not confirmed');
+  const claimGuard=condition('service_bookings',bookingId,claimed,['status','promotion_fingerprint','claimed_at_ms','attempts']);
   const now=new Date().toISOString();
   const evidenceStatus=options.preview||options.localProof?'synthetic_operator_fixture':'operator_recorded_customer_acceptance';
   const writes:DatabaseReadyWrite[]=[
-    {table:'service_quotes',id:quoteId,action:'upsert',record:{booking_id:bookingId,opportunity_id:oppId,quote_reference:input.quoteReference,acceptance_reference:input.acceptanceReference,evidence_status:evidenceStatus,accepted_scope:input.acceptedScope,accepted_amount_cents:input.amountCents,currency:'usd',status:'accepted',actor,created_at:now}},
-    {table:'jobs',id:jobId,action:'upsert',record:{booking_id:bookingId,opportunity_id:oppId,lead_id:leadId,quote_id:quoteId,dispatch_id:dispatchId,status:'booking_pending_confirmation',scheduled_start:input.scheduledStart,amount_cents:input.amountCents,currency:'usd',created_at:now}},
-    {table:'audit_logs',id:auditId,action:'upsert',record:{actor,action:'record_accepted_service_booking',target_table:'service_bookings',target_id:bookingId,allowed:1,reason:evidenceStatus,created_at:now}}
+    {table:'service_quotes',id:quoteId,action:'insert',record:{booking_id:bookingId,opportunity_id:oppId,quote_reference:input.quoteReference,acceptance_reference:input.acceptanceReference,evidence_status:evidenceStatus,accepted_scope:input.acceptedScope,accepted_amount_cents:input.amountCents,currency:'usd',status:'accepted',actor,created_at:now}},
+    {table:'jobs',id:jobId,action:'insert',record:{booking_id:bookingId,opportunity_id:oppId,lead_id:leadId,quote_id:quoteId,dispatch_id:dispatchId,status:'booking_pending_confirmation',scheduled_start:input.scheduledStart,amount_cents:input.amountCents,currency:'usd',created_at:now}},
+    {table:'audit_logs',id:auditId,action:'insert',record:{actor,action:'record_accepted_service_booking',target_table:'service_bookings',target_id:bookingId,allowed:1,reason:evidenceStatus,created_at:now}}
   ];
-  const result=await store.executeWrites(writes);
-  if(!result.ok) throw new BookingUnavailable('Booking writes incomplete; reconciliation required');
+  const prepared=await guarded([receiptGuard,leadGuard,claimGuard,dispatchGuard(dispatch),opportunityGuard(opp),...writes.map(w=>condition(w.table,w.id,undefined))],writes);
+  if(!prepared)throw new BookingUnavailable('Booking preparation state changed; reconciliation required');
   const verified=await Promise.all(writes.map(w=>store.getRecord(w.table,w.id)));
   if(!verified.every((v,i)=>v && Object.entries(writes[i].record).every(([k,x])=>k==='created_at'||v[k]===x)))
     throw new BookingUnavailable('Booking readback failed; no booking confirmation issued');
   const final={source:'operator_service_booking',promotion_fingerprint:fingerprint,status:'done',booking_status:'booked',submission_key:input.submissionKey,receipt_id:receiptId,opportunity_id:oppId,dispatch_id:dispatchId,lead_id:leadId,job_id:jobId,quote_id:quoteId,accepted_amount_cents:input.amountCents,currency:'usd',payment_status:'unpaid',evidence_status:evidenceStatus,campaign_attribution:receipt.campaign_attribution??null,actor,completed_at:now};
-  if(!(await store.executeWrites([{table:'service_bookings',id:bookingId,action:'upsert',record:final}])).ok)
+  if(!(await guarded([receiptGuard,leadGuard,claimGuard,dispatchGuard(dispatch),opportunityGuard(opp),quoteGuard(verified[0]!),jobGuard(verified[1]!),condition('audit_logs',auditId,verified[2],['actor','action','target_id','allowed','updated_at'])],[{table:'service_bookings',id:bookingId,action:'upsert',record:final}])))
     throw new BookingUnavailable('Booking confirmation write failed; reconcile');
   const finalRead=await store.getRecord('service_bookings',bookingId);
   if(finalRead?.status!=='done'||finalRead.promotion_fingerprint!==fingerprint||finalRead.job_id!==jobId||finalRead.quote_id!==quoteId||finalRead.accepted_amount_cents!==input.amountCents)
