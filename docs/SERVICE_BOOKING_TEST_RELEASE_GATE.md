@@ -15,20 +15,22 @@ No production release or payment is authorized by this change.
 - Claims reserve one booking per request. Derived records are initially pending;
   confirmed projection repair only on same-payload retry. Partial pre-confirmation
   writes are held for reconciliation, not replayed blindly. No external dispatch.
-- Dedicated test-payment adapter only: explicit test-only secret, webhook
-  secret, service-test enable flag, isolated store and mode. Never use live
-  Stripe keys. It uses the stored accepted quote, not arbitrary browser price or
-  dispatch metadata. Only a signed paid sandbox session matching exact server
-  attempt, booking, quote and amount may write the separate service_test_payments
-  record. No production revenue_events or real paid state.
-- Existing preview middleware intentionally blocks checkout and webhook.
-  Do not disable the guard or reuse production secrets. A separate reviewed
-  isolated test deployment must carefully permit just these two dedicated test
-  routes when test account, store prefix, protection, no live credentials,
-  webhook routing and no email/real payment effects are independently verified.
-  The live app remains unchanged. This PR is stacked on #330 and must also
-  reconcile latest main and #332 before any merge. Do not enable live service
-  checkout until a separate reviewed production settlement/refund design exists.
+- Dedicated test-payment adapter: test-only restricted or secret key, explicit
+  enable flag, isolated durable store and preview mode. Never use live Stripe
+  credentials. Checkout uses the stored accepted quote. A matching paid sandbox
+  session can be reconciled from an actual Stripe event fetched server-side by
+  an authenticated operator, or from a separately verified signed webhook.
+  Both use the same idempotent receipt path and separate service_test_payments
+  records. No production revenue_events or real paid state.
+- Only the two exact operator POST routes for test checkout and test event
+  reconciliation are allowed in preview with the dedicated test key and
+  isolated store configured. General checkout, external dispatch, and webhook
+  delivery remain blocked. API event reconciliation is not proof of actual
+  webhook delivery. Keep the candidate draft until hosted browser intake,
+  protected booking, real Stripe sandbox checkout and event reconciliation,
+  independently reviewed production data and release gates are verified.
+  A production settlement/refund design and real signed webhook test are
+  separate prerequisites for live payment.
 - Local evidence: 11 focused suites passed including dispatch API/queue/restart,
   four validated service/receipt checks, existing Stripe webhook, protected
   booking and test-payment join; 20/20 restart recovery with no duplicates;

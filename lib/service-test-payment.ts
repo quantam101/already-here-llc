@@ -3,12 +3,14 @@
 import Stripe from 'stripe';
 import { canonicalId } from './canonical-ids';
 import type { CanonicalStore } from './canonical-store';
-import { isPreviewIsolation,hasIsolatedPreviewStore } from './preview-isolation';
+import { isPreviewIsolation,hasIsolatedPreviewStore,hasServiceSandboxCredentials } from './preview-isolation';
 
 export function serviceTestPaymentEnabled(env:Record<string,string|undefined>=process.env) {
   const isolated = (env.NODE_ENV==='test'&&!env.VERCEL&&!env.VERCEL_ENV&&!env.AH_PREVIEW_ISOLATION) || (isPreviewIsolation(env)&&hasIsolatedPreviewStore(env));
-  return isolated && env.AH_SERVICE_TEST_PAYMENTS_ENABLED==='1' && /^sk_test_\S+$/.test(env.STRIPE_SERVICE_TEST_SECRET_KEY??'')
-    && /^whsec_\S+$/.test(env.STRIPE_SERVICE_TEST_WEBHOOK_SECRET??'');
+  return isolated && hasServiceSandboxCredentials(env);
+}
+export function serviceTestWebhookEnabled(env:Record<string,string|undefined>=process.env){
+  return serviceTestPaymentEnabled(env)&&/^whsec_\S+$/.test(env.STRIPE_SERVICE_TEST_WEBHOOK_SECRET??'');
 }
 
 export function getServiceTestStripe(){
@@ -71,7 +73,7 @@ export async function createServiceTestCheckout(store:CanonicalStore,stripe:Stri
   return {attemptId,sessionId:session.id,url:session.url,duplicate:false,testMode:true};
 }
 
-export async function recordServiceTestPaidEvent(store:CanonicalStore,event:Stripe.Event){
+export async function recordServiceTestPaidEvent(store:CanonicalStore,event:Stripe.Event,evidenceSource:'signed_sandbox_webhook'|'authenticated_stripe_event'='signed_sandbox_webhook'){
   if(event.livemode!==false)throw new ServicePaymentConflict('Live events not permitted in test ledger');
   if(event.type!=='checkout.session.completed'&&event.type!=='checkout.session.async_payment_succeeded')return {ignored:true,testMode:true};
   const session=event.data.object as Stripe.Checkout.Session;
@@ -87,15 +89,15 @@ export async function recordServiceTestPaidEvent(store:CanonicalStore,event:Stri
   const existing=await store.getRecord('service_test_payments',paymentId);
   if(existing){
     if(existing.status==='done'&&existing.booking_id===bookingId&&existing.session_id===session.id&&existing.amount_cents===b.accepted_amount_cents)
-      return {paymentId,bookingId,duplicate:true,testMode:true};
+      return {paymentId,bookingId,duplicate:true,testMode:true,amountCents:Number(existing.amount_cents),evidenceSource:existing.evidence_source};
     throw new ServicePaymentUnavailable('Test payment reconciliation required');
   }
   if(await store.claimEvent('service_test_payments',paymentId,{source:'isolated_stripe_test',promotion_fingerprint:bookingId+':'+session.id},{leaseMs:Number.MAX_SAFE_INTEGER})!=='claimed')throw new ServicePaymentUnavailable('Test receipt in progress');
   // This is an actual/synthetic sandbox payment receipt, never revenue or a
   // real collected payment. No writes to production revenue_events.
-  const record={status:'done',source:'isolated_stripe_test',mode:'test',booking_id:bookingId,session_id:session.id,attempt_id:attemptId,event_id:event.id,quote_id:b.quote_id,amount_cents:b.accepted_amount_cents,currency:'usd',payment_status:'test_paid',campaign_attribution:b.campaign_attribution??null};
+  const record={status:'done',source:'isolated_stripe_test',mode:'test',booking_id:bookingId,session_id:session.id,attempt_id:attemptId,event_id:event.id,evidence_source:evidenceSource,quote_id:b.quote_id,amount_cents:b.accepted_amount_cents,currency:'usd',payment_status:'test_paid',campaign_attribution:b.campaign_attribution??null};
   if(!(await store.executeWrites([{table:'service_test_payments',id:paymentId,action:'upsert',record}])).ok)throw new ServicePaymentUnavailable('Test payment receipt not persisted');
   const r=await store.getRecord('service_test_payments',paymentId);
   if(r?.status!=='done'||r.booking_id!==bookingId||r.session_id!==session.id||r.amount_cents!==b.accepted_amount_cents)throw new ServicePaymentUnavailable('Test payment receipt not confirmed');
-  return {paymentId,bookingId,duplicate:false,testMode:true};
+  return {paymentId,bookingId,duplicate:false,testMode:true,amountCents:Number(b.accepted_amount_cents),evidenceSource};
 }

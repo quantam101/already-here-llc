@@ -12,11 +12,24 @@ try {
  const {POST:book}=await import('../app/api/enterprise/service-bookings/route.ts');
  const {POST:checkoutRoute}=await import('../app/api/enterprise/service-test-checkout/route.ts');
  const {POST:webhook}=await import('../app/api/enterprise/service-test-webhook/route.ts');
+ const {POST:reconcile}=await import('../app/api/enterprise/service-test-reconcile/route.ts');
+ const {previewAccess}=await import('../lib/preview-isolation.ts');
  const {createServiceTestCheckout,serviceTestPaymentEnabled}=await import('../lib/service-test-payment.ts');
  const {getCanonicalStore,resetCanonicalStore}=await import('../lib/canonical-store.ts');
  const store=getCanonicalStore();
  assert.equal(serviceTestPaymentEnabled({NODE_ENV:'production',AH_SERVICE_TEST_PAYMENTS_ENABLED:'1',STRIPE_SERVICE_TEST_SECRET_KEY:'sk_test_fixture',STRIPE_SERVICE_TEST_WEBHOOK_SECRET:'whsec_fixture'}),false);
  assert.equal(serviceTestPaymentEnabled({...process.env,STRIPE_SERVICE_TEST_SECRET_KEY:'sk_live_not_real'}),false);
+ const preview={VERCEL_ENV:'preview',VERCEL:'1',CANONICAL_STORE_TYPE:'upstash',ENTERPRISE_STORE_TYPE:'upstash',CANONICAL_REDIS_PREFIX:'ah-preview-booking12345678',UPSTASH_REDIS_REST_URL:'https://fixture.invalid',UPSTASH_REDIS_REST_TOKEN:'fixture',AH_SERVICE_TEST_PAYMENTS_ENABLED:'1',STRIPE_SERVICE_TEST_SECRET_KEY:'rk_test_fixture'};
+ for(const path of ['/api/enterprise/service-test-checkout','/api/enterprise/service-test-reconcile']){
+   assert.equal(previewAccess(path,'POST',new URLSearchParams(),preview),'allow');
+   assert.equal(previewAccess(path,'GET',new URLSearchParams(),preview),'blocked');
+   assert.equal(previewAccess(path,'POST',new URLSearchParams(),{...preview,STRIPE_SERVICE_TEST_SECRET_KEY:'rk_live_bad'}),'blocked');
+   assert.equal(previewAccess(path,'POST',new URLSearchParams(),{...preview,CANONICAL_REDIS_PREFIX:'production'}),'store_unavailable');
+ }
+ assert.equal(previewAccess('/api/stripe/checkout','POST',new URLSearchParams(),preview),'blocked');
+ assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),preview),'blocked');
+ assert.equal((await reconcile(new Request('http://localhost/api/enterprise/service-test-reconcile',{method:'POST',body:'{}',headers:{'content-type':'application/json'}}))).status,403);
+
  const key='PAYMENTTEST'+'A'.repeat(15),form=new FormData();
  for(const [k,v] of Object.entries({idempotencyKey:key,fullName:'QA fixture',company:'QA',email:'qa@example.invalid',siteCity:'Phoenix',serviceType:'Smart Hands',message:'Synthetic only',utm_source:'facebook',utm_medium:'organic_social',utm_campaign:'ah-organic-pilot-v1',utm_content:'ah-organic-pilot-v1-2026-12-24-7-3'}))form.set(k,v);
  const intakeRes=await intake(new Request('http://localhost/api/dispatch',{method:'POST',body:form,headers:{'x-ah-local-proof':'true','x-real-ip':'192.0.2.1'}}));assert.equal(intakeRes.status,200);

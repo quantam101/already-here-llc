@@ -18,6 +18,12 @@ export function isPreviewFixtureEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.invalid$/i.test(email);
 }
 
+// Only dedicated sandbox API routes can call Stripe in an isolated preview.
+export function hasServiceSandboxCredentials(env:Env=process.env):boolean {
+  return env.AH_SERVICE_TEST_PAYMENTS_ENABLED==='1' && /^(?:sk|rk)_test_[A-Za-z0-9_]+$/.test(env.STRIPE_SERVICE_TEST_SECRET_KEY??'');
+}
+const serviceSandboxRoutes=new Set(['/api/enterprise/service-test-checkout','/api/enterprise/service-test-reconcile']);
+
 const previewDataRoutes = new Set([
   '/api/dispatch',
   '/api/revenue-command-spine/intake',
@@ -32,6 +38,11 @@ export function previewAccess(path: string, method: string, query: URLSearchPara
   const normalized=path.toLowerCase().replace(/\/+$/, '') || '/';
   const read = method === 'GET' || method === 'HEAD';
   if (normalized === '/api' || normalized.startsWith('/api/')) {
+    if(serviceSandboxRoutes.has(normalized)){
+      if(method!=='POST'||!hasServiceSandboxCredentials(env))return 'blocked';
+      return hasIsolatedPreviewStore(env)?'allow':'store_unavailable';
+    }
+
     // A small reviewed allowlist; all other API routes (even GETs) may perform
     // provider calls or mutations. No preview payments, SMS, email or AI calls.
     if (read && (previewProbeRoutes.has(normalized) ||
