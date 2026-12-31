@@ -22,7 +22,8 @@ const previewDataRoutes = new Set([
   '/api/dispatch',
   '/api/revenue-command-spine/intake',
   '/api/enterprise/orchestrator',
-  '/api/enterprise/approvals'
+  '/api/enterprise/approvals',
+  '/api/enterprise/service-bookings'
 ]);
 const previewProbeRoutes = new Set(['/api/dispatch','/api/phoenix-cabling-lead','/api/phoenix-cabling-guide']);
 

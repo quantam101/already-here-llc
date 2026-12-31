@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { Stripe } from 'stripe';
 import { liveStripeClient } from '@/lib/stripe';
 import { siteConfig } from '@/lib/site';
+import { templateCampaignMetadata } from '@/lib/dispatch-campaign-attribution';
 
 export const runtime = 'nodejs';
 
@@ -19,6 +20,7 @@ export interface CheckoutBody {
   metadata?: Record<string, string>;
 }
 
+const TEMPLATE_PRICE_IDS = new Set(['price_1UZV8GLCbDeoJgURmYvwEaqb', 'price_1UZV8GLCbDeoJgURV8vhmTGh', 'price_1UZV8GLCbDeoJgURPkTw9bEo']);
 const CLIENT_METADATA_ALLOWLIST = new Set(['rentalId', 'leadId', 'dispatchId', 'source', 'campaign', 'utm_source', 'utm_medium', 'utm_campaign']);
 
 export async function POST(request: Request) {
@@ -65,6 +67,14 @@ export async function POST(request: Request) {
     const clientMetadata: Record<string, string> = {};
     for (const [key, value] of Object.entries(metadata ?? {})) {
       if (CLIENT_METADATA_ALLOWLIST.has(key) && typeof value === 'string' && value.length <= 200) clientMetadata[key] = value;
+    }
+    // The pilot uses an exact reviewed template placement and an approved template price.
+    // Do not treat an arbitrary UTM content or client-provided campaign as a verified sale.
+    if (clientMetadata.utm_campaign === 'ah-organic-pilot-v1') {
+      delete clientMetadata.utm_source;
+      delete clientMetadata.utm_medium;
+      delete clientMetadata.utm_campaign;
+      if (TEMPLATE_PRICE_IDS.has(priceId)) Object.assign(clientMetadata, templateCampaignMetadata(metadata ?? {}));
     }
     const canonicalMetadata: Record<string, string> = {
       ...clientMetadata,

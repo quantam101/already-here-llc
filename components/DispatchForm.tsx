@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
 import { confirmsDispatchReceipt, deferDispatchQueueForRateLimit, dispatchQueueChangeEvent, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
 import { trackAnalyticsEvent } from '@/lib/analytics';
+import { readDispatchCampaign, writeDispatchCampaign } from '@/lib/dispatch-campaign-attribution';
 
 type SubmitState = {
   error: string | null;
@@ -163,13 +164,15 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     // Keep the server and the local queue on the same key.
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
+    // FormData carries the validated hint through the real offline/replay queue.
+    writeDispatchCampaign(formData, readDispatchCampaign(new URLSearchParams(window.location.search)));
 
     let serverMessage: string | null = null;
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
-      const payload = (await response.json().catch(() => null)) as { message?: string; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { message?: string; deduplicated?: boolean; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
       if (response.status === 400 || payload?.code === 'submission_key_conflict') {
         setState({ error: payload?.message || 'Please check your service request.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
@@ -178,7 +181,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
         serverMessage = payload?.message || 'The server did not confirm this dispatch.';
         throw new Error(serverMessage);
       }
-      if (!payload?.previewOnly) trackAnalyticsEvent('generate_lead', {
+      if (!payload?.previewOnly && !payload?.deduplicated) trackAnalyticsEvent('generate_lead', {
         form_name: 'dispatch_intake',
         lead_source: 'website',
         service_type: String(formData.get('serviceType') ?? 'unspecified')
