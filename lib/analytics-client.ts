@@ -54,7 +54,7 @@ export async function flushAnalyticsQueue(){
 }
 export async function recordFirstPartyAnalytics(kind:AnalyticsKind,submissionKey?:string){
  if(typeof window==='undefined'||getAnalyticsConsent()!=='allow')return;
- const page=location.pathname;if(!analyticsBusinessPath(page))return;
+ const path=location.pathname;const page=path.length>1?path.replace(/\/$/,''):path;if(!analyticsBusinessPath(page))return;
  const id=session();if(!id)return;
  try{
   const dispatch_key_digest=await digestKey(submissionKey);
