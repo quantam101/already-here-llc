@@ -30,7 +30,7 @@ function bodyField(s,name){return new RegExp('name="'+name+'"\\r\\n\\r\\n([^\\r\
     posted.push({key,data,at,status:rateLimited?429:200});
     if(rateLimited)return route.fulfill({status:429,headers:{'Retry-After':'2'},contentType:'application/json',body:'{"message":"Too many submissions"}'});
     if(failNext){failNext=false;return route.fulfill({status:503,contentType:'application/json',body:'{"ok":false}'});}
-    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,dispatchId:'AH-'+key})});
+    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,dispatchId:'AH-'+key,delivery:'resend'})});
    }
    if(url.pathname.startsWith('/api/')&&req.method()!=='GET')return route.abort();
    return route.continue();

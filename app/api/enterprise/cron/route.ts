@@ -18,14 +18,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const scan = runEnterpriseOperation({
+  try {
+  const scan = await runEnterpriseOperation({
     operation: 'scan_opportunities',
     prompt: 'Daily autonomous scan: procurement, grants, field-service, teaming, and technical-assistance opportunities for Already Here LLC.',
     title: 'Daily opportunity scan',
     source: 'enterprise-cron',
   });
 
-  const summary = runEnterpriseOperation({
+  const summary = await runEnterpriseOperation({
     operation: 'summarize_daily_command',
     prompt: 'Daily command summary',
     title: 'Daily command summary',
@@ -42,4 +43,5 @@ export async function GET(request: Request) {
     nextAgent: 'owner_approval_gate',
     approvalRequired: true,
   });
+  } catch { return NextResponse.json({ok:false,error:'Durable enterprise store unavailable or approval conflict'}, {status:503,headers:{'Cache-Control':'private, no-store'}}); }
 }

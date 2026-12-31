@@ -4,7 +4,8 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { dispatchTypes } from '@/lib/site';
 import { confirmsDispatchReceipt, deferDispatchQueueForRateLimit, dispatchQueueChangeEvent, getDispatchQueueDepth, getDispatchQueueStats, newDispatchIdempotencyKey, queueDispatchSubmission, replayDispatchQueue, retryExhaustedDispatches } from '@/lib/dispatch-offline-queue';
-import { trackAnalyticsEvent } from '@/lib/analytics';
+import { recordFirstPartyAnalytics } from '@/lib/analytics-client';
+import { readDispatchCampaign, writeDispatchCampaign } from '@/lib/dispatch-campaign-attribution';
 
 type SubmitState = {
   error: string | null;
@@ -23,11 +24,12 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   const [initialUrgent] = useState(urgent);
   const priorUrgent = useRef(urgent);
   const touched = useRef(new Set<string>());
+  const analyticsStarted=useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [queueStats, setQueueStats] = useState<ReturnType<typeof getDispatchQueueStats>>({
-    queued: 0, dead: 0, blockedAttachments: [], nextRetryAt: null, unavailable: false
+    queued: 0, dead: 0, blockedAttachments: [], blockedConflicts: [], nextRetryAt: null, unavailable: false
   });
   const [state, setState] = useState<SubmitState>({ error: null, success: false, queued: false, queueDepth: 0 });
   const acceptedList = useMemo(() => '.pdf,.jpg,.jpeg,.png', []);
@@ -126,6 +128,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     for (const field of requiredFields) {
       const value = formData.get(field);
       if (typeof value !== 'string' || value.trim().length === 0) {
+        void recordFirstPartyAnalytics('form_invalid');
         setState({ error: 'Complete all required dispatch fields before submitting.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
@@ -133,18 +136,32 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
 
     const email = formData.get('email');
     if (typeof email === 'string' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      void recordFirstPartyAnalytics('form_invalid');
       setState({ error: 'Use a valid business email address.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
       return;
     }
 
+    const selection = String(formData.get('serviceType') ?? '');
+    if (!dispatchTypes.some(type => type === selection)) {
+      void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Choose a listed service type or Not sure.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+      return;
+    }
     const attachment = formData.get('attachment');
     if (attachment instanceof File && attachment.size > 0) {
+      if (selection === 'Not sure — route for me' || selection === 'Procurement / government contracting support') {
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Submit text for review without the attachment. Keep your original file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        return;
+      }
       if (!acceptedFileTypes.includes(attachment.type)) {
-        setState({ error: 'Attachment must be a PDF, JPG, or PNG file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Attachment must be a PDF, JPG, or PNG file.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
       if (attachment.size > maxFileSize) {
-        setState({ error: 'Attachment must be 10 MB or smaller.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        void recordFirstPartyAnalytics('form_invalid');
+      setState({ error: 'Attachment must be 10 MB or smaller.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
         return;
       }
     }
@@ -154,32 +171,43 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
     // Keep the server and the local queue on the same key.
     const key = intentKey.current ??= newDispatchIdempotencyKey();
     formData.set('idempotencyKey', key);
+    void recordFirstPartyAnalytics('form_submit',key);
+    // FormData carries the validated hint through the real offline/replay queue.
+    writeDispatchCampaign(formData, readDispatchCampaign(new URLSearchParams(window.location.search)));
 
+    let serverMessage: string | null = null;
     try {
       if (!navigator.onLine) throw new Error('No network connection.');
       const response = await fetch('/api/dispatch', { method: 'POST', body: formData, redirect: 'error' });
       if (response.status === 429) await deferDispatchQueueForRateLimit(response);
-      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-      if (!confirmsDispatchReceipt(response, payload, key)) {
-        throw new Error(payload?.message || 'The server did not confirm this dispatch.');
+      const payload = (await response.json().catch(() => null)) as { message?: string; dispatchId?: string; deduplicated?: boolean; reviewRequired?: boolean; previewOnly?: boolean; code?: string } | null;
+      if (response.status === 400 || payload?.code === 'submission_key_conflict') {
+        void recordFirstPartyAnalytics('form_invalid');
+        setState({ error: payload?.message || 'Please check your service request.', success: false, queued: false, queueDepth: getDispatchQueueDepth() });
+        return;
       }
-      trackAnalyticsEvent('generate_lead', {
-        form_name: 'dispatch_intake',
-        lead_source: 'website',
-        service_type: String(formData.get('serviceType') ?? 'unspecified')
-      });
+      if (!confirmsDispatchReceipt(response, payload, key)) {
+        serverMessage = payload?.message || 'The server did not confirm this dispatch.';
+        throw new Error(serverMessage);
+      }
+      void recordFirstPartyAnalytics('form_confirmed',key);
       form.reset();
+      analyticsStarted.current=false;
       intentKey.current = null;
       setState({ error: null, success: true, queued: false, queueDepth: getDispatchQueueDepth() });
-      router.push('/thank-you');
+      router.push(payload?.previewOnly ? '/thank-you?intake=preview&receipt='+encodeURIComponent(payload.dispatchId??'') : payload?.reviewRequired ? '/thank-you?intake=review' : '/thank-you');
     } catch (error) {
       const result = await queueDispatchSubmission(formData);
       const queued = result.status === 'saved' ? result.record : null;
+      if(queued) void recordFirstPartyAnalytics('form_queued',key);
       const queueDepth = getDispatchQueueDepth();
       setQueueStats(getDispatchQueueStats());
+      const failureReason = serverMessage
+        ? `The server responded but did not confirm delivery: ${serverMessage.replace(/[.!\s]+$/, '')}.`
+        : 'Dispatch could not reach the server.';
       setState({
         error: queued
-          ? `Dispatch could not reach the server, so it was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
+          ? `${failureReason} It was saved locally for replay. ${queued.fileNotice ?? ''}`.trim()
           : result.status === 'full'
             ? 'The offline queue is full. This request was not saved. Existing requests were kept. Keep this form open and try again after reconnecting.'
             : result.status === 'attachment-required'
@@ -211,7 +239,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
   }
 
   return (
-    <form ref={formRef} id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={(event) => { intentKey.current = null; if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) touched.current.add(event.target.name); }} encType="multipart/form-data" noValidate>
+    <form ref={formRef} id="request-form" className="card scroll-mt-28 p-4 sm:p-6" onSubmit={handleSubmit} onChange={(event) => { if(!analyticsStarted.current){analyticsStarted.current=true;void recordFirstPartyAnalytics('form_start');} intentKey.current = null; if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) touched.current.add(event.target.name); }} encType="multipart/form-data" noValidate>
       {urgent ? <p className="mb-4 rounded-2xl border border-action/30 bg-white px-4 py-3 text-sm text-navy">Same-day onsite request: $175/hr, $350 minimum, subject to availability and written confirmation. Edit timing below.</p> : null}
       <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
       <p className="mb-4 text-sm font-semibold text-navy">Contact and service details <span className="text-slate-500">(required fields marked *)</span></p>
@@ -242,6 +270,7 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
             <option value="" disabled>Select a service type</option>
             {dispatchTypes.map((type) => <option key={type} value={type}>{type}</option>)}
           </select>
+          <span className="text-xs text-slate-600">Not sure? A human will confirm the service before dispatch.</span>
         </label>
       </div>
       <label className="mt-6 grid gap-2 text-sm font-medium text-navy">
@@ -294,6 +323,12 @@ export function DispatchForm({ urgent = false }: { urgent?: boolean }) {
       ) : null}
       {retryError ? <p className="mt-3 text-sm text-red-700" role="alert">{retryError}</p> : null}
       {queueStats.unavailable ? <p className="mt-3 text-sm text-red-700" role="alert">Stored dispatch queue cannot be read safely. Do not clear browser storage; contact dispatch for recovery.</p> : null}
+      {queueStats.blockedConflicts.length > 0 ? (
+        <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          <p>These saved requests conflict with earlier or unverifiable receipts. They will not retry automatically. Keep them and contact <a href="mailto:dispatch@alreadyherellc.com" className="underline">dispatch@alreadyherellc.com</a> to reconcile before sending again.</p>
+          <ul className="mt-2 list-disc pl-5">{queueStats.blockedConflicts.map(row=><li key={row.dispatchId}>{row.dispatchId}</li>)}</ul>
+        </div>
+      ) : null}
       {queueStats.blockedAttachments.length > 0 ? (
         <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
           <p>Earlier browser versions saved these requests without their attachment files. They will NOT replay automatically, and are not confirmed. Keep the saved records and contact <a href="mailto:dispatch@alreadyherellc.com" className="underline">dispatch@alreadyherellc.com</a> with the reference and original file to reconcile any previous submission before sending again.</p>

@@ -28,9 +28,11 @@ async function withEnv(patch, callback) {
   }
 }
 
+let testSequence=0;
 function dispatchForm(overrides = {}) {
   const formData = new FormData();
   const fields = {
+    idempotencyKey: 'CONTRACTTESTKEY'+String(++testSequence).padStart(12,'0'),
     fullName: 'Taylor Buyer',
     company: 'Already Here LLC',
     email: 'test@example.com',
@@ -131,8 +133,8 @@ await withEnv(
   }
 );
 
-// Provider failover: a configured-but-failing Resend must fall back to Formspree
-// (retry/recovery + failover), not 502 the intake.
+// A definitive validation rejection can safely fail over once. Ambiguous
+// provider outcomes must never fall over or automatically resend.
 await withEnv(
   {
     RESEND_API_KEY: 'test',
@@ -147,10 +149,10 @@ await withEnv(
       const host = hostOf(input);
       calls.push(host);
       if (host === 'api.resend.com') {
-        return new Response(JSON.stringify({ message: 'resend down' }), { status: 500 });
+        return new Response(JSON.stringify({ message: 'resend rejected input' }), { status: 422 });
       }
       if (host === 'example.com') {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({ next: 'https://example.invalid/thanks' }), { status: 200 });
       }
       return new Response('{}', { status: 200 });
     };
@@ -162,7 +164,7 @@ await withEnv(
       assert.equal(json.delivery, 'formspree');
       assert.equal(json.failoverUsed, true);
       assert.equal(json.persistedExternally, true);
-      assert.equal(calls.filter((h) => h === 'api.resend.com').length, 2, 'resend attempted twice before failover');
+      assert.equal(calls.filter((h) => h === 'api.resend.com').length, 1, 'one definitive rejection before fallback');
       assert.equal(calls.filter((h) => h === 'example.com').length, 1);
     } finally {
       globalThis.fetch = originalFetch;
@@ -170,7 +172,7 @@ await withEnv(
   }
 );
 
-// Resend succeeds on retry: no failover, delivery stays resend.
+// Transient HTTP 500 may be ambiguous. Hold it rather than blind retry/failover.
 await withEnv(
   {
     RESEND_API_KEY: 'test',
@@ -191,18 +193,17 @@ await withEnv(
     };
     try {
       const response = await dispatchApiPost(formRequest(dispatchForm(), { 'x-real-ip': '203.0.113.15' }));
-      assert.equal(response.status, 200);
+      assert.equal(response.status, 409);
       const json = await response.json();
-      assert.equal(json.delivery, 'resend');
-      assert.equal(json.failoverUsed, false);
-      assert.ok(resendCalls >= 3, 'first email retried, second email sent');
+      assert.equal(json.code, 'submission_key_conflict');
+      assert.equal(resendCalls, 1, 'ambiguous delivery attempted only once');
     } finally {
       globalThis.fetch = originalFetch;
     }
   }
 );
 
-// Both providers down: intake fails closed with 502 and records provider errors.
+// Both providers configured but first result ambiguous: held, no second send.
 await withEnv(
   {
     RESEND_API_KEY: 'test',
@@ -214,7 +215,7 @@ await withEnv(
     globalThis.fetch = async () => new Response(JSON.stringify({ message: 'down' }), { status: 500 });
     try {
       const response = await dispatchApiPost(formRequest(dispatchForm(), { 'x-real-ip': '203.0.113.16' }));
-      assert.equal(response.status, 502);
+      assert.equal(response.status, 409);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -315,12 +316,12 @@ await withEnv(
     };
     try {
       const first = await dispatchApiPost(formRequest(dispatchForm({ idempotencyKey: key }), headers));
-      assert.equal(first.status, 502);
+      assert.equal(first.status, 409);
       const retry = await dispatchApiPost(formRequest(dispatchForm({ idempotencyKey: key }), headers));
-      assert.equal(retry.status, 200, 'replay of an ambiguous failure dedupes instead of resending');
+      assert.equal(retry.status, 409, 'ambiguous failure remains held, never reported as successful');
       const retryJson = await retry.json();
-      assert.equal(retryJson.deduplicated, true);
-      assert.equal(calls, 2, 'provider is never hit a second time for the same intent');
+      assert.equal(retryJson.code, 'submission_key_conflict');
+      assert.equal(calls, 1, 'provider is never hit a second time for the same intent');
     } finally {
       globalThis.fetch = originalFetch;
     }

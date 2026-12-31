@@ -20,6 +20,7 @@ const maxStoredRecords = 50;
 const storageLock = 'already-here-dispatch-queue-storage';
 const replayLock = 'already-here-dispatch-queue-replay';
 const defaultMaxAttempts = 6;
+const keyConflictError = 'Submission key conflicts with a prior request. Manual reconciliation required.';
 const baseBackoffMs = 30_000;
 const maxBackoffMs = 30 * 60_000;
 
@@ -171,6 +172,7 @@ export async function queueDispatchSubmission(formData: FormData): Promise<Queue
 function hasBlockedAttachment(record: OfflineDispatchRecord): boolean {
   return Boolean(record.fileNotice);
 }
+function hasKeyConflict(record: OfflineDispatchRecord): boolean { return record.status === 'dead' && record.lastError === keyConflictError; }
 function pendingRecord(record: OfflineDispatchRecord): boolean {
   return !hasBlockedAttachment(record) && (record.status === 'queued' || record.status === 'failed');
 }
@@ -185,15 +187,16 @@ function summarizeQueue(records: OfflineDispatchRecord[], attempted: number, rep
     replayed,
     remaining: records.filter(pendingRecord).length,
     deferred,
-    dead: records.filter((r) => r.status === 'dead' && !hasBlockedAttachment(r)).length,
+    dead: records.filter((r) => r.status === 'dead' && !hasBlockedAttachment(r) && !hasKeyConflict(r)).length,
     blockedAttachments: records.filter(hasBlockedAttachment).length
   };
 }
 
 export function confirmsDispatchReceipt(response: Response, body: unknown, key: string): boolean {
   if (!response.ok || response.redirected || !body || typeof body !== 'object') return false;
-  const receipt = body as { ok?: unknown; dispatchId?: unknown };
-  return receipt.ok === true && receipt.dispatchId === `AH-${key}`;
+  const receipt = body as { ok?: unknown; dispatchId?: unknown; delivery?:unknown; previewOnly?:unknown; persistedExternally?:unknown; reviewRequired?:unknown };
+  if (receipt.ok === true && receipt.dispatchId === `AH-${key}` && receipt.delivery === 'preview_canonical_only') return receipt.previewOnly === true && receipt.persistedExternally === false && receipt.reviewRequired === true;
+  return receipt.ok === true && receipt.dispatchId === `AH-${key}` && ['resend','formspree','canonical_review_only',...(process.env.NODE_ENV!=='production'?['local_proof_only']:[])].includes(String(receipt.delivery));
 }
 
 // One short storage transaction per result. Enqueue can proceed while replay
@@ -243,7 +246,10 @@ async function runReplay(): Promise<ReplayDispatchQueueResult> {
       if (response.status === 429) rateLimited = response;
       else {
         const body: unknown = await response.json().catch(() => null);
-        if (!confirmsDispatchReceipt(response, body, record.fields.idempotencyKey)) {
+        if (response.status === 409 && body && typeof body === 'object' && 'code' in body && body.code === 'submission_key_conflict') {
+          outcome = { ...record, attempts: record.attempts + 1, status: 'dead', updatedAt: nowIso(),
+            lastError: keyConflictError, nextAttemptAt: null };
+        } else if (!confirmsDispatchReceipt(response, body, record.fields.idempotencyKey)) {
           throw new Error(response.ok ? 'Dispatch receipt missing or mismatched' : `Replay failed with status ${response.status}`);
         }
       }
@@ -299,7 +305,7 @@ export async function retryExhaustedDispatches(): Promise<ReplayDispatchQueueRes
     if (window.navigator?.onLine === false) throw new Error('Reconnect before retrying exhausted dispatches.');
     await withQueueLock(storageLock, () => {
       const existing = readQueue();
-      writeQueue(existing.map((row) => row.status === 'dead' && !hasBlockedAttachment(row)
+      writeQueue(existing.map((row) => row.status === 'dead' && !hasBlockedAttachment(row) && !hasKeyConflict(row)
         ? { ...row, attempts: 0, status: 'queued', updatedAt: nowIso(), nextAttemptAt: null, lastError: null }
         : row));
     });
@@ -311,11 +317,11 @@ export function getDispatchQueueDepth(): number {
   return readQueueForDisplay().filter(pendingRecord).length;
 }
 
-export function getDispatchQueueStats(): { queued: number; dead: number; blockedAttachments: Array<{ dispatchId: string; fileNotice: string }>; nextRetryAt: string | null; unavailable: boolean } {
+export function getDispatchQueueStats(): { queued: number; dead: number; blockedAttachments: Array<{ dispatchId: string; fileNotice: string }>; blockedConflicts: Array<{ dispatchId: string }>; nextRetryAt: string | null; unavailable: boolean } {
   let records: OfflineDispatchRecord[];
   let cooldown: number;
   try { records = readQueue(); cooldown = rateLimitUntil(); } catch {
-    return { queued: 0, dead: 0, blockedAttachments: [], nextRetryAt: null, unavailable: true };
+    return { queued: 0, dead: 0, blockedAttachments: [], blockedConflicts: [], nextRetryAt: null, unavailable: true };
   }
   const pending = records.filter(pendingRecord);
   // A queued record without an explicit retry date is due now. Rate-limited
@@ -328,11 +334,12 @@ export function getDispatchQueueStats(): { queued: number; dead: number; blocked
   const nextRetryAt = pending.length && next > Date.now() ? new Date(next).toISOString() : null;
   return {
     queued: pending.length,
-    dead: records.filter((record) => record.status === 'dead' && !hasBlockedAttachment(record)).length,
+    dead: records.filter((record) => record.status === 'dead' && !hasBlockedAttachment(record) && !hasKeyConflict(record)).length,
     blockedAttachments: records.filter(hasBlockedAttachment).map((record) => ({
       dispatchId: `AH-${record.fields.idempotencyKey}`,
       fileNotice: record.fileNotice ?? 'Attachment bytes were not stored.'
     })),
+    blockedConflicts: records.filter(hasKeyConflict).map(record=>({dispatchId:`AH-${record.fields.idempotencyKey}`})),
     nextRetryAt,
     unavailable: false
   };

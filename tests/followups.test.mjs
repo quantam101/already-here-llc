@@ -24,11 +24,19 @@ const record = await store.getRecord('followups', followUp.id);
 assert.equal(record.status, 'open');
 assert.equal(record.lane, 'test');
 
+process.env.AHFOS_INTERNAL_API_KEY = 'followups-test-key';
 const { POST } = await import('../app/api/followups/route.ts');
+
+const unauthorized = await POST(new Request('http://localhost:3000/api/followups', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ id: followUp.id, status: 'closed', notes: 'Completed' })
+}));
+assert.equal(unauthorized.status, 401);
 
 const update = await POST(new Request('http://localhost:3000/api/followups', {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
+  headers: { 'Content-Type': 'application/json', 'x-api-key': 'followups-test-key' },
   body: JSON.stringify({ id: followUp.id, status: 'closed', notes: 'Completed' })
 }));
 

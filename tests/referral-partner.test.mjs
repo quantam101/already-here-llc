@@ -141,4 +141,21 @@ const convertJson = await convertResponse.json();
 assert.strictEqual(convertJson.ok, true);
 assert.strictEqual(convertJson.revenueCents, 30500);
 
+// Test 9: referral GET is read-only and never creates a code for an unknown email
+const { GET: referralGet } = await import('../app/api/referrals/route.ts');
+const beforeCodes = (await store.queryTable('referral_codes', 1000)).length;
+const missingReferral = await referralGet(new Request('http://localhost:3000/api/referrals?email=missing@example.invalid'));
+assert.strictEqual(missingReferral.status, 404);
+assert.strictEqual((await store.queryTable('referral_codes', 1000)).length, beforeCodes);
+const existingReferral = await referralGet(new Request('http://localhost:3000/api/referrals?email=post@example.invalid'));
+assert.strictEqual(existingReferral.status, 200);
+assert.strictEqual((await store.queryTable('referral_codes', 1000)).length, beforeCodes);
+
+// Test 10: pending partner applications are not publicly enumerable
+const { GET: partnerGet } = await import('../app/api/partners/route.ts');
+const pendingPartners = await partnerGet(new Request('http://localhost:3000/api/partners?status=pending'));
+assert.strictEqual(pendingPartners.status, 401);
+const approvedPartners = await partnerGet(new Request('http://localhost:3000/api/partners'));
+assert.strictEqual(approvedPartners.status, 200);
+
 console.log('referral-partner tests passed');

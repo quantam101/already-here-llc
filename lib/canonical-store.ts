@@ -1,3 +1,4 @@
+import { isPreviewIsolation, hasIsolatedPreviewStore } from './preview-isolation';
 import { canonicalId } from './canonical-ids';
 import { getRedis } from './redis';
 import type { Redis } from '@upstash/redis';
@@ -42,15 +43,55 @@ export interface WriteResult {
   failed: Array<{ table: string; id: string; error: string }>;
 }
 
+export interface CanonicalCondition {
+  table: string;
+  id: string;
+  exists: boolean;
+  fields?: Record<string, string | number | boolean | null>;
+  absentFields?: string[];
+}
+function supportsConditionValue(value: unknown): boolean {
+  return value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+}
+function validateGuardedWrites(conditions: CanonicalCondition[], writes: DatabaseReadyWrite[]): void {
+  const identity = ({table,id}:{table:string;id:string})=>JSON.stringify([table,id]);
+  if (!conditions.length || conditions.length>16 || writes.length>8 ||
+      new Set(conditions.map(identity)).size!==conditions.length ||
+      new Set(writes.map(identity)).size!==writes.length ||
+      conditions.some(c=>!c.table || !c.id || typeof c.exists!=='boolean' ||
+        (!c.exists && (Object.keys(c.fields??{}).length>0 || (c.absentFields??[]).length>0)) ||
+        Object.values(c.fields??{}).some(v=>!supportsConditionValue(v)) ||
+        (c.absentFields??[]).some(f=>typeof f!=='string'||Object.hasOwn(c.fields??{},f))) ||
+      writes.some(w=>!conditions.some(c=>identity(c)===identity(w)) ||
+        (w.action==='insert' ? !conditions.some(c=>identity(c)===identity(w)&&!c.exists) :
+          w.action!=='upsert' || !conditions.some(c=>identity(c)===identity(w)&&c.exists)))) {
+    throw new Error('Invalid guarded canonical writes');
+  }
+}
+function matchesCondition(record: Record<string,unknown>|undefined, c: CanonicalCondition): boolean {
+  if (!record) return !c.exists;
+  return c.exists && Object.entries(c.fields??{}).every(([field,value])=>Object.hasOwn(record,field)&&record[field]===value) &&
+    (c.absentFields??[]).every(field=>!Object.hasOwn(record,field));
+}
+
 export interface CanonicalStore {
+  /** Atomic predicates and write batch; unsupported adapters must not emulate it with reads and upserts. */
+  guardedWrites?(conditions: CanonicalCondition[], writes: DatabaseReadyWrite[]): Promise<boolean>;
   executeWrites(writes: DatabaseReadyWrite[]): Promise<WriteResult>;
   claimEvent(table: string, id: string, record: Record<string, unknown>, opts: { leaseMs: number }): Promise<'claimed' | 'done' | 'in_progress'>;
   recordAiRun(input: AiRunInput): Promise<string>;
   recordReviewAction(input: ReviewActionInput): Promise<string>;
   getRecord(table: string, id: string): Promise<Record<string, unknown> | undefined>;
   queryTable(table: string, limit?: number): Promise<Record<string, unknown>[]>;
+  queryTablePage?(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]>;
   queryAll(limit?: number): Promise<Record<string, unknown>[]>;
   close(): void;
+}
+
+function validatePage(offset: number, limit: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('Invalid canonical page bounds');
+  }
 }
 
 function defaultSqlitePath(): string {
@@ -98,6 +139,8 @@ function upstashKeyPrefix(): string {
 }
 
 function shouldUseRemote(): { url: string; apiKey: string } | undefined {
+  // A preview must not select inherited production OCI credentials.
+  if (isPreviewIsolation()) return undefined;
   const url = process.env.OCI_CANONICAL_URL?.trim();
   const apiKey = process.env.OCI_CANONICAL_API_KEY?.trim();
   if (url && apiKey) return { url: url.replace(/\/$/, ''), apiKey };
@@ -162,9 +205,12 @@ class MemoryCanonicalStore implements CanonicalStore {
   async claimEvent(table: string, id: string, record: Record<string, unknown>, opts: { leaseMs: number }): Promise<'claimed' | 'done' | 'in_progress'> {
     const key = this.key(table, id);
     const existing = this.records.get(key);
+    if (existing && typeof record.promotion_fingerprint === 'string' &&
+        existing.promotion_fingerprint !== record.promotion_fingerprint) return 'in_progress';
+    if(existing&&typeof record.submitted_at==='string'&&typeof existing.submitted_at!=='string')return 'in_progress';
     if (existing?.status === 'done') return 'done';
     if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) return 'in_progress';
-    this.records.set(key, { ...record, id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1 });
+    this.records.set(key, { ...record, ...(typeof existing?.submitted_at==='string'?{submitted_at:existing.submitted_at}:{}), id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1 });
     return 'claimed';
   }
 
@@ -287,6 +333,13 @@ class MemoryCanonicalStore implements CanonicalStore {
     ).slice(0, limit);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    return clone([...this.records.entries()].filter(([key])=>key.startsWith(`${table}:`)).map(([,record])=>record))
+      .sort((a,b)=>String(b.created_at??'').localeCompare(String(a.created_at??'')) || String(b.id??'').localeCompare(String(a.id??'')))
+      .slice(offset,offset+limit);
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     return clone([...this.records.values()]).sort(
       (left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? ''))
@@ -317,11 +370,14 @@ class SqliteCanonicalStore implements CanonicalStore {
       const row = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name = ? AND id = ?').get(table, id) as { payload: string } | undefined;
       const existing = row ? JSON.parse(row.payload) as Record<string, unknown> : undefined;
       let outcome: 'claimed' | 'done' | 'in_progress' = 'claimed';
-      if (existing?.status === 'done') outcome = 'done';
+      if (existing && typeof record.promotion_fingerprint === 'string' &&
+          existing.promotion_fingerprint !== record.promotion_fingerprint) outcome = 'in_progress';
+      else if(existing&&typeof record.submitted_at==='string'&&typeof existing.submitted_at!=='string')outcome='in_progress';
+      else if (existing?.status === 'done') outcome = 'done';
       else if (existing?.status === 'processing' && Date.now() - Number(existing.claimed_at_ms ?? 0) <= opts.leaseMs) outcome = 'in_progress';
       if (outcome === 'claimed') {
         const now = isoNow();
-        const payload = { ...record, id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1, created_at: existing?.created_at ?? now };
+        const payload = { ...record, ...(typeof existing?.submitted_at==='string'?{submitted_at:existing.submitted_at}:{}), id, _table: table, status: 'processing', claimed_at_ms: Date.now(), attempts: Number(existing?.attempts ?? 0) + 1, created_at: existing?.created_at ?? now };
         this.insertStmt.run({ id, table_name: table, payload: JSON.stringify(payload), source: String(record.source ?? table), created_at: String(payload.created_at), updated_at: now });
       }
       this.db.exec('COMMIT');
@@ -346,6 +402,34 @@ class SqliteCanonicalStore implements CanonicalStore {
       CREATE INDEX IF NOT EXISTS idx_canonical_records_source ON canonical_records(source);
       CREATE INDEX IF NOT EXISTS idx_canonical_records_created ON canonical_records(created_at DESC);
     `);
+  }
+
+  async guardedWrites(conditions: CanonicalCondition[], writes: DatabaseReadyWrite[]): Promise<boolean> {
+    validateGuardedWrites(conditions,writes);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const rows=new Map<string,Record<string,unknown>|undefined>();
+      const identify=(table:string,id:string)=>JSON.stringify([table,id]);
+      // SQLite uses globally unique canonical IDs; do not silently replace another table.
+      for(const condition of conditions){
+        const row=this.db.prepare('SELECT table_name,payload FROM canonical_records WHERE id=?').get(condition.id) as {table_name:string,payload:string}|undefined;
+        if(row&&row.table_name!==condition.table){this.db.exec('ROLLBACK');return false;}
+        const record=row?JSON.parse(row.payload):undefined;
+        if(!matchesCondition(record,condition)){this.db.exec('ROLLBACK');return false;}
+        rows.set(identify(condition.table,condition.id),record);
+      }
+      const now=isoNow();
+      for(const w of writes){
+        const old=rows.get(identify(w.table,w.id));
+        const record={...old,...w.record,id:w.id,_table:w.table,_canonical_id:w.id,created_at:old?.created_at??w.record.created_at??now,updated_at:now,source:w.record.source??old?.source??w.table};
+        this.insertStmt.run({id:w.id,table_name:w.table,payload:JSON.stringify(record),source:String(record.source),created_at:String(record.created_at),updated_at:now});
+      }
+      this.db.exec('COMMIT');
+      return true;
+    }catch(error){
+      try{this.db.exec('ROLLBACK');}catch{/* already rolled back */}
+      throw error;
+    }
   }
 
   async executeWrites(writes: DatabaseReadyWrite[]): Promise<WriteResult> {
@@ -457,6 +541,13 @@ class SqliteCanonicalStore implements CanonicalStore {
       .prepare('SELECT payload FROM canonical_records WHERE table_name = ? ORDER BY created_at DESC LIMIT ?')
       .all(table, limit) as Array<{ payload: string }>;
     return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
+  }
+
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const rows = this.db.prepare('SELECT payload FROM canonical_records WHERE table_name=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
+      .all(table,limit,offset) as Array<{payload:string}>;
+    return rows.map(row=>JSON.parse(row.payload) as Record<string,unknown>);
   }
 
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
@@ -591,6 +682,16 @@ class RemoteCanonicalStore implements CanonicalStore {
     return this.get<Record<string, unknown>[]>(`/query/${encodeURIComponent(table)}?limit=${limit}`);
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    // Separate versioned route; never trust a legacy remote query that ignores offset.
+    const result = await this.get<{schema:number; offset:number; limit:number; records: Record<string,unknown>[] }>(`/query-page/${encodeURIComponent(table)}?limit=${limit}&offset=${offset}`);
+    if (result.schema!==1 || result.offset!==offset || result.limit!==limit || !Array.isArray(result.records) || result.records.length>limit) {
+      throw new Error('Remote canonical pagination unavailable or invalid');
+    }
+    return result.records;
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     return this.get<Record<string, unknown>[]>(`/query?limit=${limit}`);
   }
@@ -614,6 +715,7 @@ export interface CanonicalRedisClient {
   hgetallMany(keys: string[]): Promise<Array<Record<string, unknown> | null>>;
   zrangeRev(key: string, start: number, stop: number): Promise<string[]>;
   write(entry: CanonicalRedisWrite): Promise<void>;
+  eval?(script:string,keys:string[],args:(string|number)[]):Promise<unknown>;
 }
 
 function encodeRedisFields(fields: Record<string, unknown>): Record<string, string> {
@@ -632,6 +734,7 @@ function encodeRedisFields(fields: Record<string, unknown>): Record<string, stri
  */
 export function createUpstashCanonicalClient(redis: Redis): CanonicalRedisClient {
   return {
+    eval: (script,keys,args)=>redis.eval(script,keys,args),
     hgetall: (key) => redis.hgetall<Record<string, unknown>>(key),
     hgetallMany: async (keys) => {
       if (keys.length === 0) return [];
@@ -672,8 +775,7 @@ export class UpstashCanonicalStore implements CanonicalStore {
   }
 
   async claimEvent(table: string, id: string, record: Record<string, unknown>, opts: { leaseMs: number }): Promise<'claimed' | 'done' | 'in_progress'> {
-    const redis = getRedis();
-    if (!redis) throw new Error('Redis unavailable for atomic claim');
+    if (!this.client.eval) throw new Error('Redis unavailable for atomic claim');
     const now = Date.now();
     const key = this.recordKey(table, id);
     const script = `
@@ -683,17 +785,19 @@ export class UpstashCanonicalStore implements CanonicalStore {
         local prior = redis.call('HGET', KEYS[1], 'promotion_fingerprint')
         if not prior or prior ~= fingerprint then return 'in_progress' end
       end
+      if status and ARGV[10] ~= '' and redis.call('HEXISTS',KEYS[1],'submitted_at')==0 then return 'in_progress' end
       if status == '"done"' then return 'done' end
       local last = redis.call('HGET', KEYS[1], 'claimed_at_ms')
       if status == '"processing"' and last and (tonumber(ARGV[1]) - tonumber(last)) <= tonumber(ARGV[2]) then return 'in_progress' end
       local attempts = redis.call('HGET', KEYS[1], 'attempts')
       redis.call('HSET', KEYS[1], 'status', '"processing"', 'claimed_at_ms', ARGV[1], 'attempts', tostring((tonumber(attempts) or 0) + 1), 'id', ARGV[3], '_table', ARGV[4], 'created_at', ARGV[5], 'source', ARGV[6])
       if fingerprint ~= '' then redis.call('HSET', KEYS[1], 'promotion_fingerprint', fingerprint) end
+      if ARGV[10] ~= '' then redis.call('HSETNX', KEYS[1], 'submitted_at', ARGV[10]) end
       redis.call('ZADD', KEYS[2], 'NX', ARGV[1], ARGV[7])
       redis.call('ZADD', KEYS[3], 'NX', ARGV[1], ARGV[8] .. ':' .. ARGV[7])
       return 'claimed'
     `;
-    return await redis.eval(script, [key, this.tableKey(table), this.allKey()], [now, opts.leaseMs, JSON.stringify(id), JSON.stringify(table), JSON.stringify(record.created_at ?? isoNow()), JSON.stringify(record.source ?? table), id, table, typeof record.promotion_fingerprint === 'string' ? JSON.stringify(record.promotion_fingerprint) : '']) as 'claimed' | 'done' | 'in_progress';
+    return await this.client.eval(script, [key, this.tableKey(table), this.allKey()], [now, opts.leaseMs, JSON.stringify(id), JSON.stringify(table), JSON.stringify(record.created_at ?? isoNow()), JSON.stringify(record.source ?? table), id, table, typeof record.promotion_fingerprint === 'string' ? JSON.stringify(record.promotion_fingerprint) : '', typeof record.submitted_at === 'string' ? JSON.stringify(record.submitted_at) : '']) as 'claimed' | 'done' | 'in_progress';
   }
 
   private recordKey(table: string, id: string): string {
@@ -706,6 +810,61 @@ export class UpstashCanonicalStore implements CanonicalStore {
 
   private allKey(): string {
     return `${this.prefix}:all`;
+  }
+
+  async guardedWrites(conditions: CanonicalCondition[], writes: DatabaseReadyWrite[]): Promise<boolean> {
+    validateGuardedWrites(conditions,writes);
+    if(!this.client.eval)throw new Error('Redis unavailable for guarded writes');
+    // Conditions, field patches and index changes execute together on Redis.
+    // Only JSON scalar expected values and bounded batches are accepted.
+    // All keys and types are validated before the first write.
+    const keys:string[]=[];
+    const index=(key:string)=>{let i=keys.indexOf(key);if(i<0){keys.push(key);i=keys.length-1;}return i+1;};
+    const checks=conditions.map(c=>({key:index(this.recordKey(c.table,c.id)),exists:c.exists,fields:encodeRedisFields(c.fields??{}),absent:c.absentFields??[]}));
+    const now=isoNow();
+    const patches=writes.map(w=>{
+      const {created_at:incomingCreatedAt,source:incomingSource,...incoming}=w.record;
+      const createdAt=incomingCreatedAt??now;
+      const fields:Record<string,unknown>={...incoming,id:w.id,_table:w.table,_canonical_id:w.id,updated_at:now};
+      const absent:Record<string,unknown>={created_at:createdAt};
+      if(incomingSource!==undefined&&incomingSource!==null)fields.source=incomingSource;
+      else absent.source=w.table;
+      const createdMs=Date.parse(String(createdAt));
+      return {key:index(this.recordKey(w.table,w.id)),fields:encodeRedisFields(fields),defaults:encodeRedisFields(absent),score:Number.isFinite(createdMs)?createdMs:Date.now(),
+        tableKey:index(this.tableKey(w.table)),allKey:index(this.allKey()),member:w.id,allMember:w.table+':'+w.id};
+    });
+    const script=`
+      local request=cjson.decode(ARGV[1])
+      local function isType(key, want)
+        local got=redis.call('TYPE',key).ok
+        return got=='none' or got==want
+      end
+      for _,c in ipairs(request.checks) do
+        local key=KEYS[c.key]
+        if not isType(key,'hash') then return -1 end
+        local present=redis.call('EXISTS',key)==1
+        if present ~= c.exists then return 0 end
+        for f,v in pairs(c.fields) do
+          local old=redis.call('HGET',key,f)
+          if not old or old~=v then return 0 end
+        end
+        for _,f in ipairs(c.absent) do if redis.call('HEXISTS',key,f)==1 then return 0 end end
+      end
+      for _,p in ipairs(request.patches) do
+        if not isType(KEYS[p.key],'hash') or not isType(KEYS[p.tableKey],'zset') or not isType(KEYS[p.allKey],'zset') then return -1 end
+      end
+      for _,p in ipairs(request.patches) do
+        local key=KEYS[p.key]
+        for f,v in pairs(p.defaults) do redis.call('HSETNX',key,f,v) end
+        for f,v in pairs(p.fields) do redis.call('HSET',key,f,v) end
+        redis.call('ZADD',KEYS[p.tableKey],'NX',p.score,p.member)
+        redis.call('ZADD',KEYS[p.allKey],'NX',p.score,p.allMember)
+      end
+      return 1
+    `;
+    const result=await this.client.eval(script,keys,[JSON.stringify({checks,patches})]);
+    if(result!==1&&result!==0)throw new Error('Guarded Redis canonical write unavailable');
+    return result===1;
   }
 
   async executeWrites(writes: DatabaseReadyWrite[]): Promise<WriteResult> {
@@ -837,6 +996,14 @@ export class UpstashCanonicalStore implements CanonicalStore {
     return this.readMany(ids.map((id) => this.recordKey(table, id)));
   }
 
+  async queryTablePage(table: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+    validatePage(offset,limit);
+    const ids=await this.client.zrangeRev(this.tableKey(table),offset,offset+limit-1);
+    const records=await this.readMany(ids.map(id=>this.recordKey(table,id)));
+    if(records.length!==ids.length || records.some((record,i)=>record.id!==ids[i])) throw new Error('Incomplete canonical page');
+    return records;
+  }
+
   async queryAll(limit = 1000): Promise<Record<string, unknown>[]> {
     if (limit <= 0) return [];
     const members = await this.client.zrangeRev(this.allKey(), 0, limit - 1);
@@ -856,6 +1023,7 @@ export class UpstashCanonicalStore implements CanonicalStore {
 let sharedStore: CanonicalStore | undefined;
 
 export function getCanonicalStore(): CanonicalStore {
+  if (isPreviewIsolation() && !hasIsolatedPreviewStore()) throw new Error('Isolated preview store unavailable');
   if (sharedStore) return sharedStore;
   const remoteConfig = shouldUseRemote();
   if (remoteConfig) {

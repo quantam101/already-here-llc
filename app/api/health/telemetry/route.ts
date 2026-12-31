@@ -1,19 +1,9 @@
 import { NextResponse } from 'next/server';
-import { timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { recordSystemHealthSignal, querySystemHealthSignals } from '@/lib/system-health';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
-const INTERNAL_API_KEY = process.env.AHFOS_INTERNAL_API_KEY;
 const OCI_HEALTH_URL = process.env.OCI_HEALTH_URL;
-
-function isValidKey(provided: string | null): boolean {
-  if (!INTERNAL_API_KEY) return true;
-  if (!provided) return false;
-  const expected = Buffer.from(INTERNAL_API_KEY);
-  const actual = Buffer.from(provided);
-  if (expected.length !== actual.length) return false;
-  return timingSafeEqual(expected, actual);
-}
 
 const signalSchema = z.object({
   source: z.string().min(1).max(200),
@@ -45,6 +35,9 @@ async function probeOCI(): Promise<{ status: 'healthy' | 'degraded' | 'unhealthy
 }
 
 export async function GET(request: Request) {
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   const { searchParams } = new URL(request.url);
   const limit = Math.min(parseInt(searchParams.get('limit') ?? '100', 10) || 100, 1000);
 
@@ -54,8 +47,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const provided = request.headers.get('x-internal-api-key');
-  if (!isValidKey(provided)) {
+  if (!isOperatorAuthorized(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

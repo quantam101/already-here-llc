@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getEnterpriseStore, createEnterpriseEvent, type EnterpriseStore } from './enterprise-store';
 
 export type EnterpriseProcessId =
@@ -115,7 +116,7 @@ export interface EnterpriseOrchestratorCapability {
   controlModel: 'super_ai_runs_one_process_agent';
   zeroSpend: true;
   externalActions: 'blocked_by_default';
-  database: 'owned_sqlite_postgres_bridge';
+  database: 'configured_durable_approval_store';
   approvalGate: true;
   agents: EnterpriseAgent[];
   blockedOperations: string[];
@@ -317,14 +318,12 @@ const AGENTS: EnterpriseAgent[] = [
   },
 ];
 
-function stableId(prefix: string, input: string): string {
-  const clean =
-    input
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '')
-      .slice(0, 48) || 'item';
-  return `${prefix}-${clean}`;
+function stableId(prefix: string, parts: readonly unknown[]): string {
+  return `${prefix}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`;
+}
+
+function legacyItemId(title: string, body: string): string {
+  return 'entitem-' + (`${title}-${body}`.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'').slice(0,48) || 'item');
 }
 
 function classifyLane(text: string): string {
@@ -417,7 +416,6 @@ function agentFor(operation: EnterpriseOperation): EnterpriseAgent {
 }
 
 const VALID_PRIORITIES: readonly EnterpriseItem['priority'][] = ['P0', 'P1', 'P2'];
-const VALID_STATUSES: readonly EnterpriseItem['status'][] = ['new', 'ranked', 'blocked', 'approved'];
 export const ENTERPRISE_PROCESS_IDS: readonly EnterpriseProcessId[] = [
   'opportunity_intelligence',
   'daily_command',
@@ -448,12 +446,9 @@ function normalizeQueueItem(item: unknown): EnterpriseItem | undefined {
   const priority = VALID_PRIORITIES.includes(candidate.priority as EnterpriseItem['priority'])
     ? (candidate.priority as EnterpriseItem['priority'])
     : priorityFor(`${title} ${body}`, estimatedValue);
-  const status = VALID_STATUSES.includes(candidate.status as EnterpriseItem['status'])
-    ? (candidate.status as EnterpriseItem['status'])
-    : 'new';
 
   return {
-    itemId: typeof candidate.itemId === 'string' ? candidate.itemId : stableId('entitem', `${title}-${body}`),
+    itemId: typeof candidate.itemId === 'string' ? candidate.itemId : stableId('entitem', [title,body,process,source,estimatedValue]),
     process,
     source,
     title,
@@ -461,7 +456,7 @@ function normalizeQueueItem(item: unknown): EnterpriseItem | undefined {
     lane,
     priority,
     estimatedValue,
-    status,
+    status: 'new',
   };
 }
 
@@ -477,11 +472,12 @@ export function buildEnterpriseItem(input: {
   const body = (input.body || input.prompt || title).trim();
   const estimatedValue = Number.isFinite(Number(input.estimatedValue)) ? Number(input.estimatedValue) : 0;
   const process = input.process || 'global_enterprise';
+  const source = input.source || 'enterprise-asios';
 
   return {
-    itemId: stableId('entitem', `${title}-${body}`),
+    itemId: stableId('entitem', [title,body,process,source,estimatedValue]),
     process,
-    source: input.source || 'enterprise-asios',
+    source,
     title,
     body,
     lane: classifyLane(`${title} ${body}`),
@@ -497,7 +493,7 @@ export function getEnterpriseOrchestratorCapability(): EnterpriseOrchestratorCap
     controlModel: 'super_ai_runs_one_process_agent',
     zeroSpend: true,
     externalActions: 'blocked_by_default',
-    database: 'owned_sqlite_postgres_bridge',
+    database: 'configured_durable_approval_store',
     approvalGate: true,
     agents: AGENTS,
     blockedOperations: BLOCKED_OPERATIONS,
@@ -511,7 +507,7 @@ function summarizeQueue(queue: EnterpriseItem[]): string {
   return `Enterprise ASIOS queue: ${queue.length} item(s), ${p0} P0, ${p1} P1, ${p2} P2. External actions remain approval-gated.`;
 }
 
-export function runEnterpriseOperation(input: {
+export async function runEnterpriseOperation(input: {
   operation?: string;
   prompt?: string;
   title?: string;
@@ -521,7 +517,7 @@ export function runEnterpriseOperation(input: {
   queue?: EnterpriseItem[];
   requestedAction?: string;
   store?: EnterpriseStore;
-}): EnterpriseOperationResult {
+}): Promise<EnterpriseOperationResult> {
   const operation =
     (input.operation && ENTERPRISE_OPERATIONS.includes(input.operation as EnterpriseOperation)
       ? (input.operation as EnterpriseOperation)
@@ -549,7 +545,7 @@ export function runEnterpriseOperation(input: {
 
   const estimatedValue = Number.isFinite(Number(input.estimatedValue)) ? Number(input.estimatedValue) : 0;
 
-  const item = buildEnterpriseItem({
+  let item = buildEnterpriseItem({
     title: input.title,
     body: input.body,
     prompt: input.prompt,
@@ -559,12 +555,19 @@ export function runEnterpriseOperation(input: {
   });
 
   const store = input.store || getEnterpriseStore();
+  // Keep an identical legacy approval rather than creating a duplicate after the
+  // ID upgrade. A colliding legacy slug with distinct evidence is left untouched.
+  const prior = (await store.getQueue()).find(existing => existing.itemId === legacyItemId(item.title,item.body)
+    && existing.title === item.title && existing.body === item.body && existing.process === item.process
+    && existing.source === item.source && existing.estimatedValue === item.estimatedValue
+    && existing.lane === item.lane && existing.priority === item.priority);
+  if (prior) item = prior;
   for (const queueItem of input.queue?.map(normalizeQueueItem).filter((entry): entry is EnterpriseItem => entry !== undefined) || []) {
-    store.saveQueueItem(queueItem);
+    await store.saveQueueItem(queueItem);
   }
-  store.saveQueueItem(item);
+  await store.saveQueueItem(item);
 
-  const queue = store.getQueueByPriority();
+  const queue = await store.getQueueByPriority();
 
   let summary: string;
   switch (operation) {
@@ -617,7 +620,7 @@ export function runEnterpriseOperation(input: {
       summary = summarizeQueue(queue);
   }
 
-  store.appendEvent(
+  await store.appendEvent(
     createEnterpriseEvent(agent, operation, summary, {
       itemId: item.itemId,
       title: item.title,
@@ -627,8 +630,8 @@ export function runEnterpriseOperation(input: {
     })
   );
 
-  const stats = store.getStats();
-  const recentEvents = store.getRecentEvents(5).map((event) => ({
+  const stats = await store.getStats();
+  const recentEvents = (await store.getRecentEvents(5)).map((event) => ({
     eventId: event.eventId,
     agentId: event.agentId,
     operation: event.operation,

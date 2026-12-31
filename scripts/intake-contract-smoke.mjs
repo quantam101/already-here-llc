@@ -5,6 +5,16 @@ import { join } from 'node:path';
 const baseUrl = (process.env.SITE_URL || 'https://www.alreadyherellc.com').replace(/\/$/, '');
 const mode = process.env.INTAKE_SMOKE_MODE || 'local-proof';
 const receiptsDir = join(process.cwd(), 'hermes/receipts');
+const internalApiKey = process.env.AHFOS_INTERNAL_API_KEY || process.env.GINC_ADMIN_KEY || '';
+const opsPortalUser = process.env.OPS_PORTAL_USER || 'ops';
+const opsPortalPassword = process.env.OPS_PORTAL_PASSWORD || '';
+
+function operatorHeaders() {
+  const headers = {};
+  if (internalApiKey) headers['x-internal-api-key'] = internalApiKey;
+  if (opsPortalPassword) headers.authorization = `Basic ${Buffer.from(`${opsPortalUser}:${opsPortalPassword}`).toString('base64')}`;
+  return headers;
+}
 
 function nowIso() { return new Date().toISOString(); }
 function sha256(value) { return createHash('sha256').update(value).digest('hex'); }
@@ -31,12 +41,12 @@ async function run() {
   const checks = [];
 
   for (const route of ['/dispatch', '/rfq', '/revenue-command']) {
-    const response = await fetch(`${baseUrl}${route}`);
+    const response = await fetch(`${baseUrl}${route}`, { headers: operatorHeaders() });
     const html = await response.text();
     checks.push({ route, statusCode: response.status, ok: response.ok, hasExpectedText: /Submit|Quote|Revenue Command|Owned database|Dispatch/i.test(html) });
   }
 
-  const spineResponse = await fetch(`${baseUrl}/api/revenue-command-spine`);
+  const spineResponse = await fetch(`${baseUrl}/api/revenue-command-spine`, { headers: operatorHeaders() });
   const spineText = await spineResponse.text();
   const spineJson = JSON.parse(spineText);
   checks.push({ route: '/api/revenue-command-spine', statusCode: spineResponse.status, ok: spineResponse.ok, agentCoverage: spineJson?.agentCoverage?.oneAgentPerTask === true, records: spineJson?.agentCoverage?.recordCount, agents: spineJson?.agentCoverage?.agentCount });

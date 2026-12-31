@@ -5,7 +5,8 @@ import { Footer } from '@/components/Footer';
 import { HomeAiAgentAwareness } from '@/components/HomeAiAgentAwareness';
 import { TrafficTracker } from '@/components/TrafficTracker';
 import { FloatingRevenueCtas } from '@/components/FloatingRevenueCtas';
-import { GoogleAnalytics } from '@/components/GoogleAnalytics';
+import { Suspense } from 'react';
+import { isPreviewIsolation } from '@/lib/preview-isolation';
 import { siteConfig } from '@/lib/site';
 
 export const viewport: Viewport = {
@@ -150,23 +151,13 @@ const localBusinessSchema = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <head>
-        {process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID && (
-          <script
-            defer
-            src={process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL ?? 'https://cloud.umami.is/script.js'}
-            data-website-id={process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID}
-          />
-        )}
-      </head>
       <body>
-        <GoogleAnalytics />
         <script
           type="application/ld+json"
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: JSON.stringify(localBusinessSchema) }}
         />
-        <TrafficTracker />
+        <Suspense fallback={null}><TrafficTracker enabled={isPreviewIsolation() || process.env.AH_FIRST_PARTY_ANALYTICS_ENABLED==='1'} /></Suspense>
         <Header />
         <main>{children}</main>
         <HomeAiAgentAwareness />

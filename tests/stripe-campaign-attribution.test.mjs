@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import Stripe from 'stripe';
+import { getCanonicalStore, resetCanonicalStore } from '../lib/canonical-store.ts';
+process.env.STRIPE_SECRET_KEY='sk_test_campaign_fixture_only';
+process.env.STRIPE_WEBHOOK_SECRET='whsec_campaign_fixture_only';
+process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY='pk_test_campaign_fixture_only';
+const price='price_1UZV8GLCbDeoJgURmYvwEaqb';
+const other='price_unrelated_synthetic';
+process.env.APPROVED_STRIPE_PRICE_IDS=price+','+other;
+process.env.CANONICAL_STORE_TYPE='sqlite';
+process.env.CANONICAL_SQLITE_PATH=':memory:';
+resetCanonicalStore();
+let calls=0;let captured;
+globalThis.fetch=async()=>{throw Error('External network forbidden for this test');};
+const {stripe}=await import('../lib/stripe.ts');
+// Stub ONLY the external SDK action; all application validation and metadata mapping are executed.
+// No real Checkout session, charge, customer, or payment.
+stripe.checkout.sessions.create=async params=>{calls++;captured=params;return {url:'https://example.invalid/test',id:'cs_test_campaign'};};
+const {POST:checkout}=await import('../app/api/stripe/checkout/route.ts');
+const {POST:webhook}=await import('../app/api/stripe/webhook/route.ts');
+const meta={utm_source:'facebook',utm_medium:'organic_social',utm_campaign:'ah-organic-pilot-v1',utm_content:'ah-organic-pilot-v1-2026-12-24-1-3'};
+const submit=async (priceId,metadata)=>checkout(new Request('http://localhost/api/stripe/checkout',{method:'POST',body:JSON.stringify({priceId,metadata}),headers:{'content-type':'application/json'}}));
+assert.equal((await submit(price,meta)).status,200);
+assert.equal(captured.line_items[0].price,price);
+for (const k of Object.keys(meta)) assert.equal(captured.metadata[k],meta[k]);
+assert.deepEqual(captured.payment_intent_data.metadata,captured.metadata);
+const paidMetadata={...captured.metadata};
+assert.equal((await submit(other,meta)).status,200);assert.equal(captured.metadata.utm_content,undefined);
+assert.equal((await submit(price,{...meta,utm_content:'private@example.com'})).status,200);assert.equal(captured.metadata.utm_content,undefined);assert.equal(captured.metadata.utm_campaign,undefined);
+assert.equal((await submit(price,{...meta,utm_content:'ah-organic-pilot-v1-2026-12-24-7-3'})).status,200);assert.equal(captured.metadata.utm_content,undefined);
+assert.equal((await submit(price,{utm_source:'directory',utm_campaign:'other-old-campaign'})).status,200);assert.equal(captured.metadata.utm_campaign,'other-old-campaign');
+assert.equal((await submit('not-approved',meta)).status,403);assert.equal(calls,5);
+const signing=new Stripe(process.env.STRIPE_SECRET_KEY);
+const session={id:'cs_test_campaign',object:'checkout.session',amount_total:14900,currency:'usd',mode:'payment',payment_status:'paid',customer_email:'buyer@example.invalid',metadata:paidMetadata};
+async function event(id,s) {const payload=JSON.stringify({id,object:'event',created:1792850000,type:'checkout.session.completed',data:{object:s}});const signature=signing.webhooks.generateTestHeaderString({payload,secret:process.env.STRIPE_WEBHOOK_SECRET,timestamp:Math.floor(Date.now()/1000)});return webhook(new Request('http://localhost/api/stripe/webhook',{method:'POST',body:payload,headers:{'stripe-signature':signature}}));}
+assert.equal((await event('evt_test_unpaid',{...session,id:'cs_test_unpaid',payment_status:'unpaid'})).status,200);
+assert.equal((await getCanonicalStore().queryTable('revenue_events',50)).length,0);
+assert.equal((await event('evt_test_paid',session)).status,200);
+const rows=await getCanonicalStore().queryTable('revenue_events',50);assert.equal(rows.length,1);
+const record=rows[0];assert.equal(record.session_id,session.id);assert.equal(record.status,'collected');assert.equal(record.amount_cents,14900);assert.equal(JSON.parse(record.metadata).utm_content,meta.utm_content);
+assert.equal((await event('evt_test_paid',session)).status,200);assert.equal((await getCanonicalStore().queryTable('revenue_events',50)).length,1);
+console.log('PASS: exact template post hint preserved through approved checkout metadata and signed test webhook; unapproved/mismatched input omitted, unpaid/replayed events never count as new sales; no live payment');

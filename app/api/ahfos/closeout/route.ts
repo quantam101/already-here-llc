@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { buildAhfosCloseoutRecords, type AhfosCloseoutInput } from '@/lib/ahfos';
 import { getCanonicalStore } from '@/lib/canonical-store';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const runtime = 'nodejs';
 
@@ -105,6 +106,9 @@ function inputFromBody(body: Record<string, unknown>): AhfosCloseoutInput | null
 export async function POST(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
+  }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;

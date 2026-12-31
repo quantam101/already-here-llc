@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { buildAutoworksCloseoutRecords, type AutoworksPart, type AutoworksCloseoutInput } from '@/lib/autoworks';
 import { getCanonicalStore } from '@/lib/canonical-store';
+import { isOperatorAuthorized } from '@/lib/internal-auth';
 
 export const runtime = 'nodejs';
 
@@ -94,6 +95,9 @@ function inputFromBody(body: Record<string, unknown>): AutoworksCloseoutInput | 
 export async function POST(request: Request) {
   if (isRateLimited(getClientKey(request))) {
     return NextResponse.json({ ok: false, error: 'Rate limit exceeded.' }, { status: 429 });
+  }
+  if (!isOperatorAuthorized(request)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;

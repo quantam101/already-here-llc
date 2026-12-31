@@ -36,7 +36,7 @@ const fieldItem = buildEnterpriseItem({
 assert.equal(fieldItem.priority, 'P1');
 assert.equal(fieldItem.lane, 'Field Network');
 
-const opportunity = runEnterpriseOperation({
+const opportunity = await runEnterpriseOperation({
   operation: 'scan_opportunities',
   prompt: 'City of Mesa IT support RFI due 2026-09-01',
   estimatedValue: 0,
@@ -46,7 +46,7 @@ assert.equal(opportunity.approvalRequired, true);
 assert.ok(opportunity.summary.includes('Opportunity ingested'));
 assert.ok(opportunity.blockedActions.includes('send_email'));
 
-const summary = runEnterpriseOperation({
+const summary = await runEnterpriseOperation({
   operation: 'summarize_daily_command',
   prompt: 'Review $500 dispatch revenue opportunity.',
   estimatedValue: 500,
@@ -55,14 +55,14 @@ assert.equal(summary.ok, true);
 assert.ok(summary.summary.includes('Enterprise ASIOS queue'));
 assert.equal(summary.approvalRequired, true);
 
-const blocked = runEnterpriseOperation({
+const blocked = await runEnterpriseOperation({
   operation: 'evaluate_security_gate',
   requestedAction: 'send_email',
 });
 assert.equal(blocked.approvalRequired, true);
 assert.ok(blocked.summary.includes('Blocked pending owner approval'));
 
-const health = runEnterpriseOperation({
+const health = await runEnterpriseOperation({
   operation: 'healthcheck_backend',
   source: 'enterprise-test',
 });

@@ -1,6 +1,7 @@
 import { Metadata } from 'next';
 import { StripePaymentButton } from '@/components/StripePaymentButton';
 import { siteConfig } from '@/lib/site';
+import { templateCampaignMetadata } from '@/lib/dispatch-campaign-attribution';
 
 export const metadata: Metadata = {
   alternates: { canonical: '/field-operations-template-library' },
@@ -82,7 +83,8 @@ const tiers = [
   }
 ];
 
-export default function FieldOperationsTemplateLibraryPage() {
+export default async function FieldOperationsTemplateLibraryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const trackedMetadata = templateCampaignMetadata(await searchParams);
   return (
     <main className="min-h-screen bg-white text-ink">
       <script
@@ -155,7 +157,7 @@ export default function FieldOperationsTemplateLibraryPage() {
                   description={`${tier.name} tier: ${tier.features.join(', ')}`}
                   successPath="/thank-you?download=field-ops"
                   cancelPath="/field-operations-template-library"
-                  metadata={{ tier: tier.name, product: 'field-operations-template-library' }}
+                  metadata={{ tier: tier.name, product: 'field-operations-template-library', ...trackedMetadata }}
                 >
                   Buy {tier.name} — {tier.price}
                 </StripePaymentButton>

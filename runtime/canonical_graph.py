@@ -132,6 +132,8 @@ class CanonicalGraphStore:
                 (table, id),
             ).fetchone()
             existing: Dict[str, Any] = json.loads(row[0]) if row else {}
+            if row and isinstance(record.get("promotion_fingerprint"), str) and existing.get("promotion_fingerprint") != record["promotion_fingerprint"]:
+                return "in_progress"
             if existing.get("status") == "done":
                 return "done"
             if existing.get("status") == "processing":
@@ -185,6 +187,15 @@ class CanonicalGraphStore:
         rows = self._conn.execute(
             "SELECT payload FROM canonical_records WHERE table_name = ? ORDER BY created_at DESC LIMIT ?",
             (table, limit),
+        ).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def query_page(self, table: str, offset: int, limit: int) -> List[Dict[str, Any]]:
+        if offset < 0 or not 1 <= limit <= 100:
+            raise ValueError("Invalid canonical page bounds")
+        rows = self._conn.execute(
+            "SELECT payload FROM canonical_records WHERE table_name=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+            (table, limit, offset),
         ).fetchall()
         return [json.loads(r[0]) for r in rows]
 

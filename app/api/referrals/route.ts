@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCanonicalStore } from '@/lib/canonical-store';
-import { getOrCreateUserReferralCode, getReferralCodeByCode, getReferralStats, isValidReferralCode, referralBaseUrl } from '@/lib/referral';
+import { getOrCreateUserReferralCode, getReferralCodeByCode, getReferralCodesForOwner, getReferralStats, isValidReferralCode, referralBaseUrl } from '@/lib/referral';
+import { canonicalId, normalizeEmail } from '@/lib/canonical-ids';
 
 export const runtime = 'nodejs';
 
@@ -59,7 +60,11 @@ export async function GET(request: Request) {
   }
 
   if (email) {
-    const { code: record } = await getOrCreateUserReferralCode(store, { email });
+    const ownerId = canonicalId('user', normalizeEmail(email));
+    const [record] = await getReferralCodesForOwner(store, 'user', ownerId);
+    if (!record) {
+      return NextResponse.json({ ok: false, error: 'Referral code not found.' }, { status: 404 });
+    }
     const stats = await getReferralStats(store, record.code, referralBaseUrl());
     return NextResponse.json({ ok: true, code: record, stats, created: false });
   }
