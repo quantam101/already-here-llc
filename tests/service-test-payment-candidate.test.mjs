@@ -20,12 +20,26 @@ try {
  assert.equal(serviceTestPaymentEnabled({NODE_ENV:'production',AH_SERVICE_TEST_PAYMENTS_ENABLED:'1',STRIPE_SERVICE_TEST_SECRET_KEY:'sk_test_fixture',STRIPE_SERVICE_TEST_WEBHOOK_SECRET:'whsec_fixture'}),false);
  assert.equal(serviceTestPaymentEnabled({...process.env,STRIPE_SERVICE_TEST_SECRET_KEY:'sk_live_not_real'}),false);
  const preview={VERCEL_ENV:'preview',VERCEL:'1',CANONICAL_STORE_TYPE:'upstash',ENTERPRISE_STORE_TYPE:'upstash',CANONICAL_REDIS_PREFIX:'ah-preview-booking12345678',UPSTASH_REDIS_REST_URL:'https://fixture.invalid',UPSTASH_REDIS_REST_TOKEN:'fixture',AH_SERVICE_TEST_PAYMENTS_ENABLED:'1',STRIPE_SERVICE_TEST_SECRET_KEY:'rk_test_fixture'};
+ assert.equal(previewAccess('/command-center/service-bookings','GET',new URLSearchParams(),preview),'allow');
+ assert.equal(previewAccess('/command-center/service-bookings','GET',new URLSearchParams(),{...preview,CANONICAL_REDIS_PREFIX:'wrong'}),'store_unavailable');
  for(const path of ['/api/enterprise/service-test-checkout','/api/enterprise/service-test-reconcile']){
    assert.equal(previewAccess(path,'POST',new URLSearchParams(),preview),'allow');
    assert.equal(previewAccess(path,'GET',new URLSearchParams(),preview),'blocked');
    assert.equal(previewAccess(path,'POST',new URLSearchParams(),{...preview,STRIPE_SERVICE_TEST_SECRET_KEY:'rk_live_bad'}),'blocked');
    assert.equal(previewAccess(path,'POST',new URLSearchParams(),{...preview,CANONICAL_REDIS_PREFIX:'production'}),'store_unavailable');
  }
+ const {proxy}=await import('../proxy.ts');
+ const savedPreview=Object.fromEntries(Object.keys(preview).map(k=>[k,process.env[k]]));
+ try {
+  Object.assign(process.env,preview);
+  const req=(path,headers={})=>({nextUrl:new URL('https://fixture.invalid'+path),method:'GET',headers:new Headers(headers)});
+  assert.equal(proxy(req('/command-center/service-bookings')).status,401);
+  const basic={authorization:'Basic '+Buffer.from('qa:fixture-only').toString('base64')};
+  assert.equal(proxy(req('/command-center/service-bookings',basic)).status,200);
+  assert.equal(proxy(req('/command-center/other',basic)).status,403);
+  process.env.CANONICAL_REDIS_PREFIX='wrong';
+  assert.equal(proxy(req('/command-center/service-bookings',basic)).status,503);
+ } finally {for(const [k,v] of Object.entries(savedPreview)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  assert.equal(previewAccess('/api/stripe/checkout','POST',new URLSearchParams(),preview),'blocked');
  assert.equal(previewAccess('/api/enterprise/service-test-webhook','POST',new URLSearchParams(),preview),'blocked');
  assert.equal((await reconcile(new Request('http://localhost/api/enterprise/service-test-reconcile',{method:'POST',body:'{}',headers:{'content-type':'application/json'}}))).status,403);

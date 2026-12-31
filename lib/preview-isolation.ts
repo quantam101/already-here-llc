@@ -52,5 +52,5 @@ export function previewAccess(path: string, method: string, query: URLSearchPara
   }
   // Never permit unreviewed server actions in this preview.
   if (!read) return 'blocked';
-  return normalized === '/command-center/approvals' && !hasIsolatedPreviewStore(env) ? 'store_unavailable' : 'allow';
+  return ['/command-center/approvals','/command-center/service-bookings'].includes(normalized) && !hasIsolatedPreviewStore(env) ? 'store_unavailable' : 'allow';
 }
