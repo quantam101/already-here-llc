@@ -34,9 +34,15 @@ Object.assign(process.env,isolated,{NODE_ENV:'test',RESEND_API_KEY:'fake-provide
   FORMSPREE_ENDPOINT:'https://external-provider.invalid/form',PROFITENGINE_URL:'https://external-provider.invalid',
   OCI_CANONICAL_URL:'https://forbidden-production-canonical.invalid',OCI_CANONICAL_API_KEY:'fake-remote'});
 let redisCalls=0,providerCalls=0;
+function isApprovedFixtureRedisOrigin(value){
+  try {const u=new URL(String(value));return u.origin==='https://preview-redis.invalid'&&!u.username&&!u.password;} catch {return false;}
+}
+assert.equal(isApprovedFixtureRedisOrigin('https://preview-redis.invalid/pipeline'),true);
+assert.equal(isApprovedFixtureRedisOrigin('https://preview-redis.invalid.evil.invalid/pipeline'),false);
+assert.equal(isApprovedFixtureRedisOrigin('https://preview-redis.invalid@evil.invalid/pipeline'),false);
 globalThis.fetch=async (url,init)=>{
   const target=String(url);
-  if(!target.startsWith('https://preview-redis.invalid')){providerCalls++;throw Error('external provider attempted: '+target);}
+  if(!isApprovedFixtureRedisOrigin(target)){providerCalls++;throw Error('external provider attempted: '+target);}
   redisCalls++;
   const body=JSON.parse(init.body);
   assert.ok(Array.isArray(body));
@@ -87,7 +93,9 @@ assert.equal(providerCalls,0);
 assert.ok(redisCalls>0);
 const block=proxy(previewRequest('/api/stripe/checkout','POST'));assert.equal(block.status,403);
 const allow=proxy(previewRequest('/dispatch'));assert.equal(allow.status,200);
-assert.ok(!allow.headers.get('content-security-policy').includes('google-analytics.com'));
+const cspSources=(allow.headers.get('content-security-policy')??'').split(/[;\s]+/);
+const analyticsHosts=cspSources.flatMap(token=>{try{return [new URL(token).hostname];}catch{return [];}});
+assert.ok(!analyticsHosts.some(host=>host==='google-analytics.com'||host.endsWith('.google-analytics.com')));
 delete process.env.CANONICAL_REDIS_PREFIX;resetCanonicalStore();resetEnterpriseStore();
 assert.throws(getCanonicalStore,/Isolated preview/);assert.throws(getEnterpriseStore,/Isolated preview/);
 assert.equal((await POST(req('Not sure — route for me','PREVIEWFIXTURE000000000000005'))).status,503);
