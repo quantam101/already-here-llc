@@ -4,6 +4,7 @@ import { buildTechnicianRecords, type TechnicianInput } from '@/lib/technician';
 import { getCanonicalStore, getCanonicalStoreMode, isCanonicalStoreDurable } from '@/lib/canonical-store';
 import { canonicalId } from '@/lib/canonical-ids';
 import { buildFollowUpRecord } from '@/lib/followups';
+import { readAdAttribution } from '@/lib/youtube-video-campaign';
 
 export const runtime = 'nodejs';
 
@@ -203,6 +204,7 @@ function buildRecord(applicantId: string, formData: FormData, submittedAt: strin
     applicantId,
     status: 'received',
     source: 'website_applicant_form',
+    adAttribution: readAdAttribution((key) => formData.get(key)),
     submittedAt,
     submittedName: asCleanString(formData, 'fullName'),
     fullName: identity.contactName,

@@ -28,6 +28,13 @@ export function ApplicantForm() {
 
     const form = event.currentTarget;
     const formData = new FormData(form);
+    // Carry ad attribution (e.g. from a YouTube video landing page) with the
+    // application. The server keeps only bounded, plain values.
+    const pageParams = new URLSearchParams(window.location.search);
+    for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid']) {
+      const value = pageParams.get(key);
+      if (value) formData.set(key, value.slice(0, 120));
+    }
 
     try {
       const response = await fetch('/api/applicants', { method: 'POST', body: formData });
