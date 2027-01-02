@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import { supportedLanguageOptions } from '@/lib/ai-agent-products';
 
 const demoOptions = [
@@ -77,7 +77,7 @@ const businessTypeOptions = [
 ];
 
 type ResultState = { type: 'idle' | 'success' | 'error'; message: string };
-type LeadResponse = { message?: string; leadId?: string; grade?: string; score?: number };
+type LeadResponse = { message?: string; leadId?: string; grade?: string; score?: number; ownerDelivery?: string };
 
 function value(formData: FormData, field: string): string {
   return String(formData.get(field) || '').trim();
@@ -89,6 +89,7 @@ function values(formData: FormData, field: string): string {
 
 export function AiAgentLeadForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submissionKey = useRef<string | null>(null);
   const [result, setResult] = useState<ResultState>({ type: 'idle', message: '' });
   const [trialPath, setTrialPath] = useState('Free trial / automated demo first');
 
@@ -146,7 +147,9 @@ export function AiAgentLeadForm() {
       `What they want to watch the agent do: ${value(formData, 'goals')}`
     ].join('\n');
 
+    submissionKey.current ||= crypto.randomUUID();
     const payload = {
+      idempotencyKey: submissionKey.current,
       fullName: value(formData, 'fullName'),
       company: value(formData, 'company'),
       email,
@@ -175,9 +178,10 @@ export function AiAgentLeadForm() {
       const responsePayload = (await response.json().catch(() => ({}))) as LeadResponse;
       if (!response.ok || !responsePayload.leadId) throw new Error(responsePayload.message || 'AI Web Agent trial request could not be submitted.');
 
+      submissionKey.current = null;
       form.reset();
       setTrialPath('Free trial / automated demo first');
-      setResult({ type: 'success', message: `AI Web Agent free trial/demo request received. Lead ${responsePayload.leadId} is queued for review.` });
+      setResult({ type: 'success', message: responsePayload.ownerDelivery === 'sent' ? `AI Web Agent free trial/demo request received. Lead ${responsePayload.leadId} is queued for review.` : `Your request was securely saved as ${responsePayload.leadId}. Notification is pending; no need to submit again.` });
     } catch (error) {
       setResult({ type: 'error', message: error instanceof Error ? error.message : 'AI Web Agent trial request could not be submitted.' });
     } finally {
@@ -186,7 +190,7 @@ export function AiAgentLeadForm() {
   }
 
   return (
-    <form id="ai-agent-free-trial" className="card p-6 sm:p-8" onSubmit={handleSubmit} noValidate>
+    <form onChange={() => { if (!isSubmitting) submissionKey.current = null; }} id="ai-agent-free-trial" className="card p-6 sm:p-8" onSubmit={handleSubmit} noValidate>
       <input type="text" name="websiteTrap" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
 
       <div className="mb-8 rounded-3xl border border-borderBrand bg-soft p-5">

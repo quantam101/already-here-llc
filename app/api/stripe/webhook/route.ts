@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { Stripe } from 'stripe';
 import { canonicalId } from '@/lib/canonical-ids';
 import { getCanonicalStore, isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { paymentMediaFields } from '@/lib/media-attribution';
 import { stripe, webhookSecret } from '@/lib/stripe';
 import { buildReferralCodeUpdate, buildReferralConversionWrite, getReferralCodeByCode, isValidReferralCode } from '@/lib/referral';
 
@@ -86,6 +87,7 @@ export async function POST(request: Request) {
     const { referralCode, ...metadata } = session.metadata ?? {};
 
     const revenueId = canonicalId('revenue', session.id);
+    const media = await paymentMediaFields(store, session.metadata);
 
     const result = await store.executeWrites([
       {
@@ -95,6 +97,9 @@ export async function POST(request: Request) {
         record: {
           id: revenueId,
           source: 'stripe_checkout',
+          ...media,
+          stripe_livemode: event.livemode === true,
+          payment_intent_id: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id ?? null,
           channel: 'stripe',
           event_type: event.type,
           session_id: session.id,
@@ -127,6 +132,7 @@ export async function POST(request: Request) {
   if (event.type === 'invoice.paid') {
     const invoice = event.data.object as Stripe.Invoice;
     const revenueId = canonicalId('revenue', invoice.id);
+    const invoiceMedia = await paymentMediaFields(store, invoice.parent?.subscription_details?.metadata ?? invoice.metadata);
 
     const result = await store.executeWrites([
       {
@@ -136,6 +142,8 @@ export async function POST(request: Request) {
         record: {
           id: revenueId,
           source: 'stripe_invoice',
+          ...invoiceMedia,
+          stripe_livemode: event.livemode === true,
           channel: 'stripe',
           event_type: event.type,
           invoice_id: invoice.id,
@@ -221,8 +229,8 @@ export async function POST(request: Request) {
 
   if (event.type === 'charge.refunded') {
     const charge = event.data.object as Stripe.Charge;
-    const refund = charge.refunds?.data?.[0];
-    if (refund) {
+    const refundMedia = await paymentMediaFields(store, charge.metadata);
+    for (const refund of charge.refunds?.data ?? []) {
       const refundId = canonicalId('refund', refund.id);
       const result = await store.executeWrites([
         {
@@ -232,6 +240,9 @@ export async function POST(request: Request) {
           record: {
             id: refundId,
             source: 'stripe_refund',
+            ...refundMedia,
+            stripe_livemode: event.livemode === true,
+            payment_intent_id: typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id ?? null,
             channel: 'stripe',
             event_type: event.type,
             charge_id: charge.id,

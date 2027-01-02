@@ -52,6 +52,8 @@ function text(input: RevenueIntakeInput): string {
 }
 
 export function classifyRevenueIntake(input: RevenueIntakeInput): IntakeLane {
+  // The dedicated AI demo flow must not be misrouted by prospect keywords.
+  if (input.source === "ai_web_agent") return "AI lead capture";
   const value = text(input);
   if (['vin', 'vehicle', 'battery', 'brake', 'starter', 'alternator', 'no-start', 'suspension', 'cooling', 'autoworks'].some((term) => value.includes(term))) return 'AutoWorks';
   if (['haul', 'junk', 'cleanout', 'pickup', 'dump', 'storage', 'trailer'].some((term) => value.includes(term))) return 'Hauling';

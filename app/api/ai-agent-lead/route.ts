@@ -1,6 +1,11 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { NextResponse } from 'next/server.js';
 import { scoreAgentLead, type AgentLeadPayload } from '../../../lib/ai-agent-products';
+import { canonicalId } from '@/lib/canonical-ids';
+import { getCanonicalStore, isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { buildRevenueIntakeProof } from '@/lib/revenue-command-intake';
+import { attachMediaLead } from '@/lib/media-attribution';
+import { getRedis } from '@/lib/redis';
 
 export const runtime = 'nodejs';
 
@@ -65,18 +70,19 @@ type ResendDeliveryResult = {
   receiptError?: string;
 };
 
-function generateLeadId(): string {
-  const stamp = new Date().toISOString().replaceAll('-', '').replaceAll(':', '').replaceAll('.', '');
-  return `AIA-${stamp}-${randomUUID().slice(0, 8).toUpperCase()}`;
-}
-
 function getClientKey(request: Request): string {
-  const forwardedFor = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  return forwardedFor || realIp || 'unknown';
+  return request.headers.get(process.env.TRUSTED_IP_HEADER || 'x-real-ip')?.trim().slice(0, 100) || 'unknown';
 }
 
-function isRateLimited(key: string): boolean {
+async function isRateLimited(key: string): Promise<boolean> {
+  const redis = getRedis();
+  if (process.env.NODE_ENV === 'production' && !redis) throw new Error('Shared rate limiter unavailable');
+  if (redis) {
+    const bucket = Math.floor(Date.now() / rateLimitWindowMs);
+    const redisKey = `ai-agent-lead:rate:${bucket}:${key}`;
+    const [count] = await redis.multi().incr(redisKey).expire(redisKey, 120).exec<[number, number]>();
+    return count > rateLimitMax;
+  }
   const now = Date.now();
   const current = rateLimit.get(key);
   if (!current || current.resetAt <= now) {
@@ -367,11 +373,11 @@ function buildOwnerHtml(record: LeadRecord): string {
   );
 }
 
-async function sendResendEmail(payload: Record<string, unknown>): Promise<string> {
+async function sendResendEmail(payload: Record<string, unknown>, idempotencyKey: string): Promise<string> {
   const apiKey = process.env.RESEND_API_KEY!;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(payload)
   });
 
@@ -380,7 +386,8 @@ async function sendResendEmail(payload: Record<string, unknown>): Promise<string
     throw new Error(err.message || 'Resend API rejected the request.');
   }
   const data = (await res.json().catch(() => ({}))) as { id?: string };
-  return data.id ?? '';
+  if (!data.id) throw new Error('Email provider returned no delivery receipt');
+  return data.id;
 }
 
 async function sendViaResend(record: LeadRecord): Promise<ResendDeliveryResult> {
@@ -400,7 +407,7 @@ async function sendViaResend(record: LeadRecord): Promise<ResendDeliveryResult> 
     html: ownerHtml,
     attachments: [{ filename: `${record.leadId}-ai-agent-lead.json`, content: Buffer.from(JSON.stringify(record, null, 2)).toString('base64') }],
     reply_to: record.email
-  });
+  }, `ai-lead-owner/${record.leadId}`);
 
   try {
     const receiptEmailId = await sendResendEmail({
@@ -409,7 +416,7 @@ async function sendViaResend(record: LeadRecord): Promise<ResendDeliveryResult> 
       subject: `AI Web Agent free trial/demo request received — ${record.leadId}`,
       html: receiptHtml,
       reply_to: defaultLeadAddress
-    });
+    }, `ai-lead-receipt/${record.leadId}`);
 
     return { ownerEmailId, receiptEmailId, receiptDelivery: 'sent' };
   } catch (error) {
@@ -434,53 +441,139 @@ async function sendViaFormspree(record: LeadRecord): Promise<void> {
 }
 
 export async function POST(request: Request) {
-  const clientKey = getClientKey(request);
-  if (isRateLimited(clientKey)) return NextResponse.json({ message: 'Too many submissions. Try again later.' }, { status: 429 });
-
-  const raw = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!raw) return NextResponse.json({ message: 'Invalid JSON payload.' }, { status: 400 });
-
+  try {
+    if (await isRateLimited(getClientKey(request))) return NextResponse.json({ message: 'Too many submissions. Try again later.' }, { status: 429 });
+  } catch {
+    return NextResponse.json({ message: 'Lead protection temporarily unavailable.' }, { status: 503 });
+  }
+  let raw: Record<string, unknown>;
+  try {
+    const body = await request.text();
+    if (Buffer.byteLength(body) > 24000) return NextResponse.json({ message: 'Request too large.' }, { status: 413 });
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON');
+    raw = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ message: 'Invalid JSON payload.' }, { status: 400 });
+  }
   const payload = normalizePayload(raw);
   const validationError = validatePayload(payload, clean(raw.websiteTrap));
   if (validationError) return NextResponse.json({ message: validationError }, { status: 400 });
+  if (!isCanonicalStoreDurable()) return NextResponse.json({ message: 'Durable lead storage temporarily unavailable. Please retry or contact dispatch@alreadyherellc.com.' }, { status: 503 });
 
+  const suppliedKey = clean(raw.idempotencyKey);
+  if (suppliedKey && !/^[0-9a-f-]{36}$/i.test(suppliedKey)) return NextResponse.json({ message: 'Invalid submission key.' }, { status: 400 });
+  const key = suppliedKey || randomUUID();
+  const submissionId = canonicalId('ai_lead_submission', key);
+  const deliveryId = canonicalId('ai_lead_delivery', key);
+  const leadId = 'AIA-' + submissionId.slice('ai_lead_submission_'.length).toUpperCase();
+  const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  const store = getCanonicalStore();
+  const table = 'ai_lead_submissions';
+  const deliveryTable = 'ai_lead_deliveries';
+  const record = buildLeadRecord(leadId, payload);
   const hasResend = !!process.env.RESEND_API_KEY && !!(process.env.AI_AGENT_TO_EMAIL || process.env.DISPATCH_TO_EMAIL);
   const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
-  if (!hasResend && !hasFormspree) return NextResponse.json({ message: 'AI agent lead endpoint not configured.' }, { status: 500 });
-
-  const leadId = generateLeadId();
-  const record = buildLeadRecord(leadId, payload);
+  const response = (ownerDelivery: string, receiptDelivery: string, duplicate = false) => NextResponse.json({
+    ok: true, leadId, grade: record.grade, score: record.score, nextAction: record.nextAction,
+    recommendedOffer: record.salesBrief.recommendedOffer, languagePlan: record.salesBrief.languagePlan,
+    recordLocation: 'canonical_revenue_spine', ownerDelivery, receiptDelivery, deduplicated: duplicate
+  }, { status: ownerDelivery === 'sent' ? 200 : 202 });
 
   try {
-    const resendDelivery = hasResend ? await sendViaResend(record) : null;
-    if (!hasResend) await sendViaFormspree(record);
+    const prior = await store.getRecord(table, submissionId);
+    if (prior && prior.promotion_fingerprint !== fingerprint) return NextResponse.json({ message: 'Submission key belongs to different lead data.' }, { status: 409 });
+    if (prior?.status === 'done') return response(String(prior.owner_delivery || 'uncertain'), String(prior.receipt_delivery || 'not_applicable'), true);
 
-    return NextResponse.json({
-      ok: true,
-      leadId,
-      grade: record.grade,
-      score: record.score,
-      nextAction: record.nextAction,
-      recommendedOffer: record.salesBrief.recommendedOffer,
-      languagePlan: record.salesBrief.languagePlan,
-      recordLocation: hasResend ? 'lead_email_json_attachment' : 'formspree_payload',
-      receiptDelivery: resendDelivery?.receiptDelivery ?? 'not_applicable'
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'AI agent lead submission failed.';
-    return NextResponse.json({ message, leadId }, { status: 502 });
+    const claim = await store.claimEvent(table, submissionId, { source: 'ai_web_agent', promotion_fingerprint: fingerprint, lead_id: leadId }, { leaseMs: 300000 });
+    if (claim !== 'claimed') {
+      const current = await store.getRecord(table, submissionId);
+      if (current?.promotion_fingerprint !== fingerprint) return NextResponse.json({ message: 'Submission key belongs to different lead data.' }, { status: 409 });
+      if (claim === 'done') return response(String(current?.owner_delivery || 'uncertain'), String(current?.receipt_delivery || 'not_applicable'), true);
+      return NextResponse.json({ message: 'Submission already processing. Please retry the same request.' }, { status: 409 });
+    }
+    // If a previous worker reached external delivery, do not repeat it even
+    // after a lease expires. An operator reconciles any uncertain receipt.
+    const deliveryPrior = await store.getRecord(deliveryTable, deliveryId);
+    if (deliveryPrior) {
+      const owner = String(deliveryPrior.owner_delivery || 'uncertain');
+      const receipt = String(deliveryPrior.receipt_delivery || 'not_applicable');
+      await store.executeWrites([{ table, id: submissionId, action: 'upsert', record: { status: 'done', promotion_fingerprint: fingerprint, owner_delivery: owner, receipt_delivery: receipt } }]);
+      return response(owner, receipt, true);
+    }
+
+    const proof = buildRevenueIntakeProof({
+      source: record.source, sourceId: leadId, channel: 'web',
+      fullName: payload.fullName, company: payload.company, domain: payload.website,
+      email: payload.email, phone: payload.phone, title: 'AI Web Agent demo request',
+      body: payload.goals, serviceType: 'AI lead capture', submittedAt: record.submittedAt
+    }, key);
+    const lead = proof.databaseReadyWrites.find(write => write.table === 'leads')!;
+    lead.record.public_lead_id = leadId;
+    lead.record.lead_record = record;
+    // Preserve an existing contact's consent and profile; this transactional
+    // demo request is not marketing opt-in.
+    const contact = proof.databaseReadyWrites.find(write => write.table === 'contacts');
+    if (contact && await store.getRecord('contacts', contact.id)) {
+      proof.databaseReadyWrites = proof.databaseReadyWrites.filter(write => write !== contact);
+      proof.databaseReadyWrites.push({ ...contact, action: 'upsert', record: { full_name: payload.fullName } });
+    }
+    try { await attachMediaLead(store, request, proof.databaseReadyWrites, leadId, ['ai-lead-capture']); } catch { /* Optional tracking cannot block durable lead capture. */ }
+    const saved = await store.executeWrites(proof.databaseReadyWrites);
+    if (!saved.ok) {
+      await store.executeWrites([{ table, id: submissionId, action: 'upsert', record: { status: 'failed', promotion_fingerprint: fingerprint } }]);
+      return NextResponse.json({ message: 'Lead could not be durably recorded. Please retry.' }, { status: 503 });
+    }
+    // INSERT is replacement in the canonical adapters, not an atomic
+    // create-if-absent. Use their atomic claim before any external side effect.
+    const deliveryClaim = await store.claimEvent(deliveryTable, deliveryId, {
+      source: record.source, promotion_fingerprint: fingerprint
+    }, { leaseMs: 30 * 24 * 60 * 60_000 });
+    if (deliveryClaim !== 'claimed') return response('uncertain', 'not_applicable', true);
+    const started = await store.executeWrites([{ table: deliveryTable, id: deliveryId, action: 'upsert', record: {
+      source: record.source, lead_id: leadId, canonical_lead_id: lead.id, owner_delivery: 'uncertain', receipt_delivery: 'not_applicable'
+    } }]);
+    if (!started.ok) return response('uncertain', 'not_applicable');
+
+    let ownerDelivery = 'unconfigured';
+    let receiptDelivery = 'not_applicable';
+    let ownerEmailId: string | null = null;
+    let receiptEmailId: string | null = null;
+    try {
+      if (hasResend) {
+        const delivery = await sendViaResend(record);
+        ownerDelivery = 'sent';
+        receiptDelivery = delivery.receiptDelivery;
+        ownerEmailId = delivery.ownerEmailId;
+        receiptEmailId = delivery.receiptEmailId;
+      } else if (hasFormspree) {
+        await sendViaFormspree(record);
+        ownerDelivery = 'sent';
+      }
+    } catch {
+      // A provider timeout can mean acceptance. Do not automatically fail over
+      // or retry uncertain delivery; the durable lead remains reviewable.
+      ownerDelivery = 'uncertain';
+    }
+    const terminal = await store.executeWrites([
+      { table: deliveryTable, id: deliveryId, action: 'upsert', record: { status: 'done', owner_delivery: ownerDelivery, receipt_delivery: receiptDelivery, owner_email_id: ownerEmailId, receipt_email_id: receiptEmailId } },
+      { table, id: submissionId, action: 'upsert', record: { status: 'done', promotion_fingerprint: fingerprint, owner_delivery: ownerDelivery, receipt_delivery: receiptDelivery } }
+    ]);
+    if (!terminal.ok) return response('uncertain', 'not_applicable');
+    return response(ownerDelivery, receiptDelivery);
+  } catch {
+    return NextResponse.json({ message: 'Lead intake temporarily unavailable. Retry the same request.' }, { status: 503 });
   }
 }
 
 export async function GET() {
   const hasResend = !!process.env.RESEND_API_KEY && !!(process.env.AI_AGENT_TO_EMAIL || process.env.DISPATCH_TO_EMAIL);
   const hasFormspree = !!process.env.FORMSPREE_ENDPOINT;
+  const durable = isCanonicalStoreDurable();
   return NextResponse.json({
-    ok: true,
-    status: 'ok',
-    service: 'ai-agent-lead',
+    ok: durable, status: durable ? 'ok' : 'storage_unavailable', service: 'ai-agent-lead',
     delivery: hasResend ? 'resend' : hasFormspree ? 'formspree' : 'unconfigured',
-    records: hasResend ? 'lead_email_json_attachment' : hasFormspree ? 'formspree_payload' : 'none',
+    records: durable ? 'canonical_revenue_spine' : 'none', durableGraphAvailable: durable,
     timestamp: new Date().toISOString()
-  });
+  }, { status: durable ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
 }
