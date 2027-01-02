@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { attachMediaLead } from '@/lib/media-attribution';
 import { canonicalId } from '@/lib/canonical-ids';
 import { NextResponse } from 'next/server';
 import { buildRevenueIntakeProof } from '@/lib/revenue-command-intake';
@@ -220,7 +221,9 @@ export async function POST(request: Request) {
       for (const write of proof.databaseReadyWrites) {
         if (write.table === 'contacts') write.record.consent_status = data.marketingConsent ? 'opted_in' : 'not_opted_in';
       }
-      const result = await getCanonicalStore().executeWrites(proof.databaseReadyWrites);
+      const store = getCanonicalStore();
+      try { await attachMediaLead(store, request, proof.databaseReadyWrites, leadId, ['msp-rfq', 'arizona-field-guide']); } catch { /* Attribution is optional. */ }
+      const result = await store.executeWrites(proof.databaseReadyWrites);
       graphPersisted = result.ok;
     } catch {
       graphPersisted = false;

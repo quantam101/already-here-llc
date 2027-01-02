@@ -5,6 +5,7 @@ import { getCanonicalStore } from '@/lib/canonical-store';
 import { triageDispatchRequest } from '@/lib/dispatch-triage';
 import { getRedis } from '@/lib/redis';
 import { isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { attachMediaLead } from '@/lib/media-attribution';
 import { buildPhoenixRfqConversionEvent } from '@/lib/phoenix-rfq-conversion';
 
 export const runtime = 'nodejs';
@@ -487,6 +488,10 @@ export async function POST(request: Request) {
     }
   };
 
+  if (!localProofMode && isCanonicalStoreDurable()) {
+    try { await attachMediaLead(store, request, revenueSpine.databaseReadyWrites, dispatchId, ['msp-rfq', 'arizona-field-guide', 'operations-products']); }
+    catch { /* Keep intake available when campaign tracking is unavailable. */ }
+  }
   const writeResult = await store.executeWrites(revenueSpine.databaseReadyWrites);
   if (!writeResult.ok) return NextResponse.json({ message: 'Dispatch intake could not be recorded.', dispatchId }, { status: 503 });
 

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import type { Stripe } from 'stripe';
 import { liveStripeClient } from '@/lib/stripe';
 import { siteConfig } from '@/lib/site';
+import { getCanonicalStore, isCanonicalStoreDurable } from '@/lib/canonical-store';
+import { checkoutMediaMetadata } from '@/lib/media-attribution';
 
 export const runtime = 'nodejs';
 
@@ -55,8 +57,11 @@ export async function POST(request: Request) {
   }
   const parsedQuantity = 1;
   const origin = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.alreadyherellc.com';
-  const success_url = `${origin}${successPath}`;
-  const cancel_url = `${origin}${cancelPath}`;
+  // Only same-origin relative return paths are allowed.
+  const validPath = (path: unknown): path is string => typeof path === 'string' && /^\/(?![\/\\])/.test(path) && !/[\\\r\n]/.test(path);
+  if (!validPath(successPath) || !validPath(cancelPath)) return NextResponse.json({ message: 'Invalid checkout return path.' }, { status: 400 });
+  const success_url = new URL(successPath, origin).href;
+  const cancel_url = new URL(cancelPath, origin).href;
 
   const lineItem: Stripe.Checkout.SessionCreateParams.LineItem = { price: priceId, quantity: parsedQuantity };
 
@@ -66,8 +71,10 @@ export async function POST(request: Request) {
     for (const [key, value] of Object.entries(metadata ?? {})) {
       if (CLIENT_METADATA_ALLOWLIST.has(key) && typeof value === 'string' && value.length <= 200) clientMetadata[key] = value;
     }
+    const media = isCanonicalStoreDurable() ? await checkoutMediaMetadata(getCanonicalStore(), request, clientMetadata.leadId, customerEmail).catch(() => ({})) : {};
     const canonicalMetadata: Record<string, string> = {
       ...clientMetadata,
+      ...media,
       offer: priceId,
       priceId,
       referralCode,

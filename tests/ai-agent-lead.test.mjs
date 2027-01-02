@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { GET as leadApiGet, POST as leadApiPost } from '../app/api/ai-agent-lead/route.ts';
+import { getCanonicalStore, resetCanonicalStore } from '../lib/canonical-store.ts';
+import { randomUUID } from 'node:crypto';
 import { scoreAgentLead } from '../lib/ai-agent-products.ts';
+
+process.env.CANONICAL_STORE_TYPE = 'sqlite';
+process.env.CANONICAL_SQLITE_PATH = ':memory:';
+resetCanonicalStore();
 
 async function withEnv(patch, callback) {
   const originals = {};
@@ -43,7 +49,7 @@ function payload(overrides = {}) {
 function request(body, ip = '203.0.113.90') {
   return new Request('http://localhost/api/ai-agent-lead', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip },
+    headers: { 'Content-Type': 'application/json', 'x-real-ip': ip },
     body: JSON.stringify(body)
   });
 }
@@ -59,7 +65,8 @@ await withEnv({ RESEND_API_KEY: 'test', AI_AGENT_TO_EMAIL: 'agent@example.com', 
   assert.equal(response.status, 200);
   const json = await response.json();
   assert.equal(json.delivery, 'resend');
-  assert.equal(json.records, 'lead_email_json_attachment');
+  assert.equal(json.records, 'canonical_revenue_spine');
+  assert.equal(json.durableGraphAvailable, true);
 });
 
 {
@@ -78,9 +85,10 @@ await withEnv({ RESEND_API_KEY: 'test', AI_AGENT_TO_EMAIL: 'agent@example.com', 
 
 await withEnv({ RESEND_API_KEY: '', AI_AGENT_TO_EMAIL: '', DISPATCH_TO_EMAIL: '', FORMSPREE_ENDPOINT: '' }, async () => {
   const response = await leadApiPost(request(payload(), '203.0.113.93'));
-  assert.equal(response.status, 500);
+  assert.equal(response.status, 202);
   const json = await response.json();
-  assert.equal(json.message, 'AI agent lead endpoint not configured.');
+  assert.equal(json.ownerDelivery, 'unconfigured');
+  assert.equal((await getCanonicalStore().queryTable('leads', 10)).length, 1);
 });
 
 await withEnv({ RESEND_API_KEY: 'test', AI_AGENT_TO_EMAIL: 'agent@example.com', DISPATCH_TO_EMAIL: '', FORMSPREE_ENDPOINT: '' }, async () => {
@@ -93,16 +101,44 @@ await withEnv({ RESEND_API_KEY: 'test', AI_AGENT_TO_EMAIL: 'agent@example.com', 
       assert.equal(url, 'https://api.resend.com/emails');
       return new Response(JSON.stringify({ id: `email_${calls.length}` }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
-    const response = await leadApiPost(request(payload(), '203.0.113.94'));
+    const body = payload({idempotencyKey: randomUUID()});
+    const response = await leadApiPost(request(body, '203.0.113.94'));
     assert.equal(response.status, 200);
     const json = await response.json();
     assert.equal(json.ok, true);
     assert.match(json.leadId, /^AIA-/);
     assert.equal(json.grade, 'A');
     assert.equal(calls.length, 2);
+    assert.equal((await getCanonicalStore().queryTable('leads', 10)).length, 2);
+    const duplicate = await leadApiPost(request(body, '203.0.113.94'));
+    assert.equal((await duplicate.json()).leadId, json.leadId);
+    assert.equal(calls.length, 2);
+    const conflict = await leadApiPost(request({...body, goals: 'Different request'}, '203.0.113.94'));
+    assert.equal(conflict.status, 409);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
+await withEnv({ RESEND_API_KEY: 'test', AI_AGENT_TO_EMAIL: 'agent@example.invalid', FORMSPREE_ENDPOINT: '' }, async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error('uncertain transport'); };
+  try {
+    const body = payload({ idempotencyKey: randomUUID() });
+    const first = await leadApiPost(request(body, '203.0.113.95'));
+    assert.equal(first.status, 202);
+    assert.equal((await first.json()).ownerDelivery, 'uncertain');
+    const replay = await leadApiPost(request(body, '203.0.113.95'));
+    assert.equal(replay.status, 202);
+    assert.equal(calls, 1);
+    assert.equal((await getCanonicalStore().queryTable('leads', 10)).length, 3);
+  } finally { globalThis.fetch = originalFetch; }
+});
+await withEnv({ CANONICAL_STORE_TYPE: 'memory', CANONICAL_SQLITE_PATH: '' }, async () => {
+  resetCanonicalStore();
+  const res = await leadApiPost(request(payload(), '203.0.113.96'));
+  assert.equal(res.status, 503);
+});
+resetCanonicalStore();
 console.log('ai agent lead tests passed');
