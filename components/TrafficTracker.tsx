@@ -2,14 +2,14 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef } from 'react';
-import { trackPageView } from '@/lib/analytics';
+import { isTrackingExcludedPath, trackPageView } from '@/lib/analytics';
 
 export function TrafficTracker() {
   const pathname = usePathname();
   const lastPath = useRef<string>('');
 
   useEffect(() => {
-    if (!pathname || pathname === lastPath.current) return;
+    if (!pathname || pathname === lastPath.current || isTrackingExcludedPath(pathname)) return;
     lastPath.current = pathname;
 
     trackPageView(pathname);
